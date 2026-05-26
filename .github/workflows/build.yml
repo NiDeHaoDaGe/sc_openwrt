@@ -1,4 +1,4 @@
-name: Build OpenWRT
+name: Build OpenWRT .ipk
 
 # Per-(station, arch) OpenWRT .ipk build. 跟 sc_linux build-linux.yml
 # 同款 dispatch-only policy.
