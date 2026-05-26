@@ -37,29 +37,45 @@
 **Doesn't build yet** — phase 1 才填 mihomo wire-up + LuCI 实际功能.
 这个 commit 只立结构.
 
-## Phase 1 — LuCI 主功能
+## Phase 1 — LuCI 主功能 + 登录式订阅获取
 
-把 phase 0 的 stub 填上实质:
+跟桌面 / 手机 client 流程对齐, **用户输账号密码自动拉订阅**, 不让用户
+手动粘贴 OSS URL (用户记不住, UX 差).
 
-* `model/cbi/sc-station/overview.lua` 填功能:
-  * "订阅链接" 文本框 — 粘贴 OSS manifest URL (跟 desktop client 同
-    一格式), UCI 存 `sc-station.config.subscription_url`
-  * "刷新订阅" 按钮 — 调 mihomo controller `/configs` (类似 desktop
-    端 `subscription.dart`) 拉节点列表
-  * "节点选择" 下拉 — 显示节点 + 国旗 + 延迟
+* `model/cbi/sc-station/login.lua` (新增) — 登录页:
+  * 用户名 / 密码 / 验证码 (panel 有 captcha 的话) 输入框
+  * "登录" 按钮 → 调 `panelEndpoints[0]/api/v1/passport/auth/login` →
+    拿 token → 调 `/api/v1/user/getSubscribe` 拿订阅 URL →
+    写 UCI `sc-station.config.subscription_url` + `auth_token`
+  * panel API 直连 **不走 AES-128-GCM 中间件加密** (Lua 实现 AES-GCM
+    太重, 加密在中间件那一跳, panel API 是 plain HTTPS), 用 busybox
+    `curl` + `jq` 即可
+  * 登出按钮 → 清 UCI token
+* `model/cbi/sc-station/overview.lua` — 已登录用户的主配置页:
+  * 显示登录状态 (用户名 / 套餐到期 / 流量余量), 调 `/api/v1/user/info`
+  * "刷新订阅" 按钮 — 重 fetch `/api/v1/user/getSubscribe`
+  * "节点选择" 下拉 — 显示节点 + 国旗 + 延迟 (拉 mihomo `/proxies`)
   * "启动 / 停止" 大按钮 — procd `start sc-station` / `stop`
   * 当前状态行 (running / stopped / connecting)
-* `controller/sc-station.lua` 加 admin auth + menu position
-* `files/sc-station.init`:
-  * `start_service` — 起 mihomo 子进程, redirect log 到
-    `/tmp/log/sc-station/mihomo.log`
+  * **"高级模式: 手动粘贴 URL"** 折叠区 — 企业 / OSS manifest 直连
+    场景兜底, 普通用户看不到 (跟登录互斥)
+* `controller/sc-station.lua` — 加 admin auth + menu position +
+  dispatch: 未登录 → 登录页, 已登录 → overview
+* `files/sc-station.init` (procd):
+  * `start_service` — 起 mihomo, redirect log to `/tmp/log/sc-station/
+    mihomo.log`, respawn on crash
   * `stop_service` — SIGTERM mihomo
-  * 不接管路由表 (phase 2 才做透明代理), 默认走 sidecar 模式: mihomo
-    监听 `7890/tcp` mixed-port, 用户路由器上别的设备手动设代理 (或
-    者 LAN 用户在 phone/laptop 上设 system proxy → 路由 IP:7890).
+  * 不接管路由 (phase 2 才做透明代理), 默认 sidecar: mihomo 监听
+    `7890/tcp` mixed-port, LAN 设备手动设代理 = 路由 IP:7890
+* `files/sc-api.sh` (新增 shell 库) — `login()` / `get_subscribe()` /
+  `refresh_user_info()` 调 panelEndpoints + token, LuCI Lua 通过
+  `io.popen` 调它. 单独 shell file 方便手动 CLI 调试.
+* mihomo binary fetch — build-station.sh 在 docker SDK 容器内 `curl -fL`
+  下 mihomo Linux-<arch>, 复制进 package files/.
 
-Acceptance: 装 .ipk 在一台 x86_64 OpenWRT 23.05 VM, LuCI 菜单出现, 粘
-订阅链接 + 启动, 用 phone 设代理 = 路由 IP 7890, 能 google.com.
+Acceptance: 装 .ipk 在 x86_64 OpenWRT 23.05 VM → LuCI 菜单出现 →
+**输 SCloud 账号密码**登录 (跟桌面端用同一组), 看到节点列表 → 启动 →
+LAN 设备手动设代理 = 路由 IP:7890, 浏览器能访问 google.com.
 
 ## Phase 2 — 透明代理 + 分流
 
