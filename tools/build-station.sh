@@ -222,11 +222,12 @@ ls -la "$REPO_ROOT/release/"
 cd "$REPO_ROOT"
 
 # ---- Output ---------------------------------------------------------------
-OUT=$(ls -t "$REPO_ROOT/release/sc-station-${NAME}_${VERSION}-${RELEASE}_${ARCH}.ipk" 2>/dev/null | head -1)
-if [ -z "$OUT" ]; then
-    # filename 可能不完全 match (e.g. release suffix), grep 任何 station+arch.
-    OUT=$(ls -t "$REPO_ROOT/release/sc-station-${NAME}_"*"_${ARCH}.ipk" 2>/dev/null | head -1)
-fi
+# 实际 .ipk 命名是 sc-station-<station>_<version>-<release>_<arch>.ipk
+# 或者 _all.ipk (Makefile 没声明 PKG_ARCH 时 OpenWRT 标 Architecture: all,
+# Go static binary 用 _all 实际能跑只要 host arch 跟 build arch 一致 — 错
+# arch 会装上但跑不了, 留 phase 3 PKG_ARCH 修).
+# Pattern: sc-station-<station>_*.ipk — station name 唯一区分.
+OUT=$(ls -t "$REPO_ROOT/release/sc-station-${NAME}_"*.ipk 2>/dev/null | head -1)
 
 if [ -n "$OUT" ] && [ -f "$OUT" ]; then
     echo "[done] $OUT ($(stat -c '%s' "$OUT") bytes)"
