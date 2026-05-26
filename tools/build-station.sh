@@ -32,7 +32,8 @@ cd "$REPO_ROOT"
 JSON="stations/$STATION/station.json"
 [ -f "$JSON" ] || { echo "stations/$STATION/station.json not found" >&2; exit 1; }
 command -v jq >/dev/null 2>&1 || { echo "jq not found" >&2; exit 1; }
-command -v docker >/dev/null 2>&1 || { echo "docker not found" >&2; exit 1; }
+command -v curl >/dev/null 2>&1 || { echo "curl not found" >&2; exit 1; }
+command -v tar >/dev/null 2>&1 || { echo "tar not found" >&2; exit 1; }
 
 BRAND="$(jq -er .brand "$JSON")"
 NAME="$(jq -er .name "$JSON")"
@@ -59,13 +60,39 @@ case "$ARCH" in
     *) echo "未知 arch $ARCH — 加 mapping 到 build-station.sh" >&2; exit 1 ;;
 esac
 
-# OpenWRT SDK 镜像版本. 23.05 当前 stable.
+# OpenWRT SDK 版本 + target subdir mapping. 官方下载站结构:
+#   https://downloads.openwrt.org/releases/<version>/targets/<target>/<subtarget>/
+#     openwrt-sdk-<version>-<arch>_<gcc>_musl.Linux-x86_64.tar.xz
+#
+# arch (用户传入) → target subdir + SDK 文件名各组成部分 的 mapping.
+# OpenWRT target 不是按 arch 1:1, 跟实际 SoC / board family 走 — 这里
+# 选最通用的:
 OPENWRT_RELEASE="${OPENWRT_RELEASE:-23.05.5}"
-SDK_IMAGE="openwrtorg/sdk:${OPENWRT_RELEASE}-${ARCH}"
+case "$ARCH" in
+    x86_64)
+        TARGET_DIR="x86/64"
+        ARCH_DASH="x86-64"
+        GCC_VER="gcc-12.3.0_musl"
+        ;;
+    aarch64_cortex-a53)
+        TARGET_DIR="armsr/armv8"
+        ARCH_DASH="aarch64_cortex-a53"
+        GCC_VER="gcc-12.3.0_musl"
+        ;;
+    arm_cortex-a9_neon)
+        TARGET_DIR="bcm53xx/generic"
+        ARCH_DASH="arm_cortex-a9_neon"
+        GCC_VER="gcc-12.3.0_musl_eabi"
+        ;;
+    *) echo "unknown arch $ARCH — 加 mapping" >&2; exit 1 ;;
+esac
+
+SDK_TARBALL="openwrt-sdk-${OPENWRT_RELEASE}-${ARCH_DASH}_${GCC_VER}.Linux-x86_64.tar.xz"
+SDK_URL="https://downloads.openwrt.org/releases/${OPENWRT_RELEASE}/targets/${TARGET_DIR}/${SDK_TARBALL}"
 
 echo "[sc_openwrt] station=$STATION ($BRAND) arch=$ARCH mihomo=$MIHOMO_ARCH"
 echo "[sc_openwrt] panel_url=$PANEL_URL"
-echo "[sc_openwrt] SDK=$SDK_IMAGE"
+echo "[sc_openwrt] SDK=$SDK_URL"
 
 # ---- Fetch mihomo binary --------------------------------------------------
 mkdir -p "$REPO_ROOT/_mihomo_cache"
@@ -112,45 +139,74 @@ fi
 cp "$MIHOMO_BIN" "$BUILD_DIR/files/sccore"
 chmod +x "$BUILD_DIR/files/sccore"
 
-# ---- Docker SDK build -----------------------------------------------------
-# 跑 OpenWRT SDK 容器: 把我们的 build/sc-station-<slug>/ 当 OpenWRT
-# 单包 source feed. 容器内 `make package/sc-station-<slug>/compile`
-# 出 .ipk.
+# ---- Native SDK build (no Docker) -----------------------------------------
+# 之前 phase 1 试用 openwrtorg/sdk Docker image — 实际 image 不可靠
+# publish 到 Docker Hub (报 'repository does not exist'). 改用 OpenWRT
+# 官方 downloads.openwrt.org 拉 SDK tarball, native install 在 CI runner
+# 上 build. ubuntu-22.04 自带 build-essential + gcc 满足 SDK requirements.
+#
+# SDK 解压后~500MB, GitHub Actions runner 有 14GB free, 没压力.
 mkdir -p "$REPO_ROOT/release"
 
-# Image pull (cache)
-echo "[docker] pulling $SDK_IMAGE"
-docker pull "$SDK_IMAGE" >/dev/null
+SDK_CACHE="$REPO_ROOT/_openwrt_sdk_cache"
+mkdir -p "$SDK_CACHE"
 
-# 容器内步骤 (写成 heredoc 一次性跑):
-docker run --rm \
-    -v "$BUILD_DIR:/host/sc-station:ro" \
-    -v "$REPO_ROOT/release:/host/release" \
-    -u 1000:1000 \
-    "$SDK_IMAGE" \
-    /bin/bash -c '
-        set -euo pipefail
-        cd /home/build/openwrt
+if [ ! -f "$SDK_CACHE/$SDK_TARBALL" ]; then
+    echo "[sdk] fetching $SDK_URL"
+    curl -fL --retry 3 -o "$SDK_CACHE/$SDK_TARBALL" "$SDK_URL"
+fi
 
-        # 把我们的包丢进 package/ tree.
-        mkdir -p package/sc-station-stage
-        cp -r /host/sc-station/. package/sc-station-stage/
+# 解压到 build/ 旁边. 每次 fresh extract — SDK 占 ~500MB 不复用, 避免
+# 跨 build 状态污染.
+SDK_WORK="$REPO_ROOT/build/sdk-${ARCH}"
+rm -rf "$SDK_WORK"
+mkdir -p "$SDK_WORK"
+echo "[sdk] extracting $SDK_TARBALL"
+tar xJf "$SDK_CACHE/$SDK_TARBALL" -C "$SDK_WORK" --strip-components=1
 
-        # 默认 SDK feeds.conf (mihomo 不需要别的 feed, luci 已经在 default).
-        ./scripts/feeds update -a >/dev/null
-        ./scripts/feeds install -a >/dev/null
+# OpenWRT SDK 需要 host 装 build deps. ubuntu-22.04 GitHub runner 大多
+# 自带, 装个 fallback list 防漏.
+if ! command -v ccache >/dev/null 2>&1; then
+    echo "[sdk] installing host build deps"
+    sudo apt-get install -y \
+        build-essential ccache ecj fastjar file g++ gawk \
+        gettext git java-propose-classpath libelf-dev libncurses5-dev \
+        libncursesw5-dev libssl-dev python3 python3-distutils \
+        python3-setuptools rsync subversion swig time \
+        xsltproc zlib1g-dev unzip || true
+fi
 
-        # 编译这一个包.
-        make defconfig >/dev/null
-        make package/sc-station-stage/compile V=s
+cd "$SDK_WORK"
 
-        # 复制 .ipk 出来. 路径 bin/packages/<arch>/base/sc-station-<slug>_*.ipk
-        cp bin/packages/*/base/sc-station-*.ipk /host/release/ 2>/dev/null || {
-            echo "ERROR: 没找到 .ipk 产物" >&2
-            find bin -name "*.ipk" >&2
-            exit 1
-        }
-    '
+# 把我们的 package 丢进 SDK package/ tree.
+mkdir -p package/sc-station-stage
+cp -r "$BUILD_DIR/." package/sc-station-stage/
+
+# 拉所有 feeds (luci-base / luci-mod-admin-full 等是 luci feed).
+echo "[sdk] feeds update + install"
+./scripts/feeds update -a
+./scripts/feeds install -a
+
+# defconfig 用 SDK 自带 .config (针对这个 target build 好的最小集),
+# 我们只 build 我们这一个 package, 不动 image config.
+make defconfig
+
+echo "[sdk] make package/sc-station-stage/compile"
+make package/sc-station-stage/compile V=s -j$(nproc) || {
+    echo "[sdk] build failed, dumping verbose logs:" >&2
+    make package/sc-station-stage/compile V=s 2>&1 | tail -100 >&2
+    exit 1
+}
+
+# .ipk 在 bin/packages/<arch>/base/. cp 到 release/.
+IPK_FILES=$(find bin/packages -name 'sc-station-*.ipk' 2>/dev/null)
+if [ -z "$IPK_FILES" ]; then
+    echo "ERROR: 没找到 .ipk 产物" >&2
+    find bin -name '*.ipk' >&2
+    exit 1
+fi
+cp $IPK_FILES "$REPO_ROOT/release/"
+cd "$REPO_ROOT"
 
 # ---- Output ---------------------------------------------------------------
 OUT=$(ls -t "$REPO_ROOT/release/sc-station-${NAME}_${VERSION}-${RELEASE}_${ARCH}.ipk" 2>/dev/null | head -1)
