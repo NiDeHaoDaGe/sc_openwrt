@@ -1,0 +1,20 @@
+{
+  "brand": "SCloud",
+  "name": "scloud",
+  "exeName": "scloud.exe",
+  "appId": "{{B2C9D9DF-F8AE-4B6D-9E0E-32A7B1C7E3A1}",
+  "publisher": "SCloud",
+  "copyright": "Copyright (C) 2026 SCloud. All rights reserved.",
+  "ossUrls": [
+    "https://sc-1328448329.cos.ap-shanghai.myqcloud.com/hi.json",
+    "https://sc6.oss-cn-shenzhen.aliyuncs.com/hi.json"
+  ],
+  "apiEndpoints": [
+    "https://sckhd.zhongjianqiju.cc"
+  ],
+  "panelEndpoints": [
+    "https://1.fzdwd.top"
+  ],
+  "secPassword": "33877516d8d79effafa5ffea5bf80daaa4900956005d1fb0",
+  "crispWebsiteId": "5917ab65-04ba-4c4d-829f-92e8f51cc185"
+}

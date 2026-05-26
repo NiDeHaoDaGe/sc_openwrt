@@ -1,0 +1,20 @@
+{
+  "brand": "馒头云",
+  "name": "mantouyun",
+  "exeName": "mantouyun.exe",
+  "appId": "{{8C2E1F4B-7D90-4F2A-A6B1-3C8E5D7F0A91}",
+  "publisher": "MantouYun",
+  "copyright": "Copyright (C) 2026 MantouYun. All rights reserved.",
+  "ossUrls": [
+    "https://mt-1328448329.cos.ap-shanghai.myqcloud.com/hi.json",
+    "https://bz8.oss-cn-shenzhen.aliyuncs.com/hi.json"
+  ],
+  "apiEndpoints": [
+    "https://nmt.api.97nr.com"
+  ],
+  "panelEndpoints": [
+    "https://11.mantouyun.xyz"
+  ],
+  "secPassword": "33877516d8d79effafa5ffea5bf80daaa49jis56005d1fb0",
+  "crispWebsiteId": "36eeda47-3c28-48e0-b5db-e8469d1f88d4"
+}

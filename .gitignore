@@ -1,0 +1,24 @@
+# build / SDK 输出 — 不 commit, CI 重生
+release/
+build/
+*.ipk
+*.tar.gz
+
+# mihomo binary — phase 3 之前 CI 不 fetch (没装 build 这一步),
+# 真 wire 之后 build-station.sh `curl` 拉到这, 不入版本控制
+files/mihomo-*
+package/sc-station/files/sccore
+package/sc-station/files/*-core
+
+# OpenWRT SDK 工作目录 — Docker 跑外面不 mount 回来, 但 dev 本地手跑
+# 可能落到 repo 根, 一律 ignore
+openwrt-sdk-*/
+sdk_workspace/
+
+# 编辑器 / OS 杂物
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.swp
+*~

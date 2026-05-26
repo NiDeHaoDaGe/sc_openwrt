@@ -1,0 +1,81 @@
+name: Build OpenWRT
+
+# Per-(station, arch) OpenWRT .ipk build. 跟 sc_linux build-linux.yml
+# 同款 dispatch-only policy.
+#
+# Linux runner 免费 + Docker 自带, 不像 mac runner 10× 计费 — 理论上
+# 可以 push 自动 trigger, 但 phase 0 阶段先 manual only. phase 3 真出
+# .ipk Release 时考虑 tag-triggered auto build.
+
+on:
+  workflow_dispatch:
+    inputs:
+      station:
+        description: 'Station (scloud / mantouyun / all)'
+        required: true
+        default: 'all'
+        type: choice
+        options:
+          - all
+          - scloud
+          - mantouyun
+      arch:
+        description: 'Target arch (x86_64 / aarch64_cortex-a53 / all)'
+        required: true
+        default: 'x86_64'
+        type: choice
+        options:
+          - x86_64
+          - aarch64_cortex-a53
+          - arm_cortex-a9_neon
+          - all
+
+permissions:
+  contents: write
+
+jobs:
+  # phase 0 stub — 实际不出 .ipk, 只跑 build-station.sh dry-run print
+  # 应该跑的步骤. phase 3 才真正用 Docker SDK 出 .ipk.
+  build:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install deps
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y jq
+
+      - name: Enumerate stations
+        id: stations
+        run: |
+          if [ "${{ inputs.station }}" = "all" ]; then
+            list=$(find stations -mindepth 2 -maxdepth 2 -name station.json -printf '%h\n' \
+                | xargs -n1 basename | tr '\n' ' ')
+          else
+            list="${{ inputs.station }}"
+          fi
+          echo "list=$list" >> "$GITHUB_OUTPUT"
+
+      - name: Enumerate arches
+        id: arches
+        run: |
+          if [ "${{ inputs.arch }}" = "all" ]; then
+            list="x86_64 aarch64_cortex-a53 arm_cortex-a9_neon"
+          else
+            list="${{ inputs.arch }}"
+          fi
+          echo "list=$list" >> "$GITHUB_OUTPUT"
+
+      - name: Build (phase 0 stub — dry run)
+        run: |
+          set -euo pipefail
+          for st in ${{ steps.stations.outputs.list }}; do
+            for ar in ${{ steps.arches.outputs.list }}; do
+              echo "=== station=$st arch=$ar ==="
+              bash tools/build-station.sh "$st" "$ar"
+            done
+          done
+
+      # phase 3 加: upload .ipk artifact + Release attach.
+      # 当前 phase 0 没产物, 跳.
