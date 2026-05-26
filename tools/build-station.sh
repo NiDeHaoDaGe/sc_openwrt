@@ -68,26 +68,30 @@ esac
 # OpenWRT target 不是按 arch 1:1, 跟实际 SoC / board family 走 — 这里
 # 选最通用的:
 OPENWRT_RELEASE="${OPENWRT_RELEASE:-23.05.5}"
+
+# OpenWRT SDK tarball 命名公式 (实测 23.05.5):
+#   openwrt-sdk-<release>-<target_dash>_<gcc>.Linux-x86_64.tar.xz
+# target_dash = target directory 用 `-` 连接 (e.g. `x86/64` → `x86-64`,
+# `armsr/armv8` → `armsr-armv8`). 跟 ARCH label (binary 编译的 toolchain
+# arch label) 不一定一致 — 比如 armsr/armv8 SDK 编译的 ABI 是
+# `aarch64_generic`, 不是 `armsr-armv8` 或 `aarch64_cortex-a53`.
 case "$ARCH" in
     x86_64)
         TARGET_DIR="x86/64"
-        ARCH_DASH="x86-64"
+        TARGET_DASH="x86-64"
         GCC_VER="gcc-12.3.0_musl"
         ;;
-    aarch64_cortex-a53)
+    aarch64_generic)
+        # OpenWRT armsr/armv8 = ARMv8 通用 (Raspberry Pi 4, MT7986, RK3566
+        # 等所有 ARMv8 路由的标准 target). 主流 ARM 软路由都用这个.
         TARGET_DIR="armsr/armv8"
-        ARCH_DASH="aarch64_cortex-a53"
+        TARGET_DASH="armsr-armv8"
         GCC_VER="gcc-12.3.0_musl"
         ;;
-    arm_cortex-a9_neon)
-        TARGET_DIR="bcm53xx/generic"
-        ARCH_DASH="arm_cortex-a9_neon"
-        GCC_VER="gcc-12.3.0_musl_eabi"
-        ;;
-    *) echo "unknown arch $ARCH — 加 mapping" >&2; exit 1 ;;
+    *) echo "unknown arch $ARCH — 加 mapping (见 build-station.sh case)" >&2; exit 1 ;;
 esac
 
-SDK_TARBALL="openwrt-sdk-${OPENWRT_RELEASE}-${ARCH_DASH}_${GCC_VER}.Linux-x86_64.tar.xz"
+SDK_TARBALL="openwrt-sdk-${OPENWRT_RELEASE}-${TARGET_DASH}_${GCC_VER}.Linux-x86_64.tar.xz"
 SDK_URL="https://downloads.openwrt.org/releases/${OPENWRT_RELEASE}/targets/${TARGET_DIR}/${SDK_TARBALL}"
 
 echo "[sc_openwrt] station=$STATION ($BRAND) arch=$ARCH mihomo=$MIHOMO_ARCH"

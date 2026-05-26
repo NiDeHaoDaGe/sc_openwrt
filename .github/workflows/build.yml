@@ -20,14 +20,13 @@ on:
           - scloud
           - mantouyun
       arch:
-        description: 'Target arch (x86_64 / aarch64_cortex-a53 / all)'
+        description: 'Target arch (x86_64 = 软路由 VM, aarch64_generic = ARM64 路由)'
         required: true
         default: 'x86_64'
         type: choice
         options:
           - x86_64
-          - aarch64_cortex-a53
-          - arm_cortex-a9_neon
+          - aarch64_generic
           - all
 
 permissions:
@@ -61,21 +60,33 @@ jobs:
         id: arches
         run: |
           if [ "${{ inputs.arch }}" = "all" ]; then
-            list="x86_64 aarch64_cortex-a53 arm_cortex-a9_neon"
+            list="x86_64 aarch64_generic"
           else
             list="${{ inputs.arch }}"
           fi
           echo "list=$list" >> "$GITHUB_OUTPUT"
 
-      - name: Build (Docker SDK)
+      - name: Build (OpenWRT SDK)
+        # 不用 set -e — 让单个 (station, arch) build fail 不 abort 整个
+        # step. 跑完所有 archs, 任何成功的 .ipk 都上传 artifact. 末尾汇总
+        # 失败 list, 失败时 exit 非零让 step 标 fail (但 artifact upload
+        # step continue-on-error 会跑到).
+        continue-on-error: true
         run: |
-          set -euo pipefail
+          set -uo pipefail
+          FAILED=""
           for st in ${{ steps.stations.outputs.list }}; do
             for ar in ${{ steps.arches.outputs.list }}; do
               echo "=== station=$st arch=$ar ==="
-              bash tools/build-station.sh "$st" "$ar"
+              if ! bash tools/build-station.sh "$st" "$ar"; then
+                FAILED="$FAILED $st/$ar"
+              fi
             done
           done
+          if [ -n "$FAILED" ]; then
+            echo "::warning::Failed builds:$FAILED" >&2
+            exit 1
+          fi
 
       - name: Upload .ipk artifacts
         uses: actions/upload-artifact@v4
