@@ -1,85 +1,123 @@
 #!/bin/sh /etc/rc.common
 #
-# procd init script for sc-station — phase 0 stub.
+# procd init script — phase 1 真实现.
 #
-# 跟 OpenClash / luci-app-mihomo 同款 procd_open_instance 风格, mihomo
-# 跑成 procd 管理的 daemon, 自动 respawn on crash.
-#
-# 用法 (LuCI / shell 都通):
-#   /etc/init.d/sc-station start    — 启 mihomo
-#   /etc/init.d/sc-station stop     — 停
-#   /etc/init.d/sc-station restart  — 重启
-#   /etc/init.d/sc-station enable   — 开机自启 (postinst 默认 enable)
-#   /etc/init.d/sc-station status   — running/stopped
-#
-# phase 0 stub — 真正 mihomo wire-up 在 phase 1 实现, 这里只 print "TODO".
+# 流程 (start_service):
+#   1. UCI 读 enabled / subscription_url / mixed_port / controller_port
+#   2. 没 subscription_url → exit 1 (LuCI 显示错误)
+#   3. curl 拉 subscription_url 拿真实 YAML (mihomo 用户级 client subscribe
+#      endpoint, panel 已经把订阅渲染成 mihomo-compatible YAML)
+#   4. patch YAML 注入我们的 mixed-port / external-controller / log-level
+#      (panel 默认值可能跟我们要的不一致)
+#   5. 写到 /etc/sc-station/config.yaml
+#   6. procd_open_instance + 起 mihomo (sccore / <station>-core)
+#   7. respawn on crash (网络挂 + mihomo 自己 panic 都覆盖)
 
 START=99
 STOP=01
 USE_PROCD=1
 
-# Don't auto-restart on config change too aggressively — mihomo 重启会
-# 短暂断网, 我们让用户手动 restart.
-PROCD_DEBUG=0
-
-# Paths — 跟 Makefile/install 一致.
-SC_BIN=/usr/bin/sccore
+SC_BIN=/usr/bin/sccore        # phase 1 stub naming. phase 3 build-station.sh 改 brand-specific
 SC_CONFIG_DIR=/etc/sc-station
+SC_CONFIG=$SC_CONFIG_DIR/config.yaml
 SC_LOG_DIR=/tmp/log/sc-station
+SC_LOG=$SC_LOG_DIR/mihomo.log
 
-# Brand / station 信息从 UCI 读 (postinst 写入).
-read_uci() {
+uci_get() {
     uci -q get "sc-station.config.$1" 2>/dev/null
 }
 
-start_service() {
-    local enabled subscription_url mode mixed_port controller_port
+# Fetch 订阅 + patch YAML 写到 SC_CONFIG. 返回非 0 让 caller 处理.
+prepare_config() {
+    local sub_url="$1"
+    local mixed_port="$2"
+    local controller_port="$3"
 
-    enabled=$(read_uci enabled)
-    [ "$enabled" = "1" ] || {
-        echo "sc-station: disabled in uci (enabled=0), not starting" >&2
-        return 0
-    }
+    mkdir -p "$SC_CONFIG_DIR" "$SC_LOG_DIR"
 
-    subscription_url=$(read_uci subscription_url)
-    [ -n "$subscription_url" ] || {
-        echo "sc-station: subscription_url is empty, configure via LuCI" >&2
+    # 拉订阅. mihomo client/subscribe endpoint 返回 mihomo-flavored YAML
+    # (panel-side 已经 render 好 proxy / proxy-groups / rules). 用 mihomo
+    # subscribe 路径 (UA 'mihomo' 让 panel 选 mihomo format).
+    local tmp="$SC_CONFIG.tmp"
+    curl -fsSL --max-time 20 \
+        -A "mihomo/sc-station OpenWRT" \
+        -o "$tmp" "$sub_url" || {
+        echo "sc-station: failed to fetch subscription from $sub_url" >&2
         return 1
     }
 
-    # phase 0 stub: 真 mihomo 启动 + config 生成 在 phase 1 加.
-    # 当前只 mkdir 工作目录 + echo placeholder.
-    mkdir -p "$SC_CONFIG_DIR" "$SC_LOG_DIR"
+    [ -s "$tmp" ] || {
+        echo "sc-station: empty subscription response" >&2
+        rm -f "$tmp"
+        return 1
+    }
 
-    echo "sc-station: phase 0 stub — mihomo not yet wired up (see roadmap.md)"
+    # Patch YAML: 强制我们要的 mixed-port / external-controller / 关
+    # external-ui (路由器不需要内嵌 dashboard, LuCI 就是 UI). 通过
+    # sed 在文件头部 prepend, 跟 panel 已有的 keys 重复时 mihomo 取
+    # 第一个 (我们的). 不优雅但比写完整 YAML 解析器轻得多.
+    {
+        echo "# === sc-station overrides (init.d) ==="
+        echo "mixed-port: $mixed_port"
+        echo "external-controller: 0.0.0.0:$controller_port"
+        echo "# external-ui: disabled (LuCI 是 UI)"
+        echo "log-level: info"
+        echo "# === panel YAML below ==="
+        cat "$tmp"
+    } > "$SC_CONFIG"
 
-    # TODO phase 1:
-    #   1. curl subscription_url → OSS manifest
-    #   2. 选第一个 endpoint, 拉真订阅, 解 YAML
-    #   3. 写 mihomo config.yaml 到 $SC_CONFIG_DIR/
-    #   4. procd_open_instance + procd_set_param command $SC_BIN -d $SC_CONFIG_DIR
-    #   5. procd_set_param stdout / stderr 重定向 to $SC_LOG_DIR/mihomo.log
-    #   6. procd_set_param respawn (mihomo 崩了自动起)
-    #   7. procd_close_instance
-
+    rm -f "$tmp"
+    chmod 600 "$SC_CONFIG"  # 含节点密码, 不让 LAN 用户随便 cat
     return 0
 }
 
+start_service() {
+    local enabled sub_url mixed_port controller_port
+
+    enabled=$(uci_get enabled)
+    [ "$enabled" = "1" ] || {
+        echo "sc-station: disabled in UCI" >&2
+        return 0
+    }
+
+    sub_url=$(uci_get subscription_url)
+    [ -n "$sub_url" ] || {
+        echo "sc-station: subscription_url empty, login via LuCI first" >&2
+        return 1
+    }
+
+    mixed_port=$(uci_get mixed_port); [ -n "$mixed_port" ] || mixed_port=7890
+    controller_port=$(uci_get controller_port); [ -n "$controller_port" ] || controller_port=9090
+
+    prepare_config "$sub_url" "$mixed_port" "$controller_port" || return 1
+
+    [ -x "$SC_BIN" ] || {
+        echo "sc-station: $SC_BIN not found or not executable" >&2
+        echo "  (build-station.sh 应该 fetch mihomo 到 $SC_BIN)" >&2
+        return 1
+    }
+
+    procd_open_instance
+    procd_set_param command "$SC_BIN" -d "$SC_CONFIG_DIR"
+    procd_set_param respawn ${respawn_threshold:-3600} ${respawn_timeout:-5} ${respawn_retry:-0}
+    procd_set_param stdout 1
+    procd_set_param stderr 1
+    procd_set_param file "$SC_CONFIG"
+    procd_close_instance
+}
+
 stop_service() {
-    # phase 0 stub.
-    # phase 1: procd 自动 stop, 这里清理 transient state (e.g.
-    # transparent proxy iptables rule, phase 2 加).
+    # procd 自动 SIGTERM. 这里清 transient state — phase 2 加 iptables/nftables
+    # tproxy rule 撤销 (sidecar 模式没 rule 加, phase 1 no-op).
     return 0
 }
 
 reload_service() {
-    # phase 1: SIGHUP mihomo 让它重 load config 不重启进程 (mihomo 0.4.x+
-    # 支持 -reload via /configs PUT API).
+    # UCI 改了重 fetch + restart. 不区分 reload/restart 简单粗暴.
     stop
     start
 }
 
-# UCI 改动触发 reload, 不全 restart.
 service_triggers() {
     procd_add_reload_trigger "sc-station"
 }

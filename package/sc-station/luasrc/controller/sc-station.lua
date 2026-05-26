@@ -1,35 +1,115 @@
--- LuCI controller — phase 0 stub.
+-- LuCI controller — phase 1 实质.
 --
--- 注册 LuCI 菜单: 网络 → SCloud VPN (或 brand 中文名). 点进去走 CBI
--- model/cbi/sc-station/overview.lua 渲染配置页.
+-- Dispatch:
+--   未登录 (UCI 没 auth_token) → /admin/services/sc-station → login.lua
+--   已登录 → overview.lua (套餐信息 + 节点 + 启停 + 刷新订阅)
 --
--- 跟 OpenClash / luci-app-mihomo 同款风格. 模块名 `sc-station` 跟
--- package name + uci config name 全部对应, 一致路径方便代码 navigate.
+-- 退出登录: /admin/services/sc-station/logout → 清 UCI token + 回登录页.
 
 module("luci.controller.sc-station", package.seeall)
 
 function index()
-    -- 主菜单入口. position 60 让它在 "Network" 类别里靠近其他 VPN /
-    -- 防火墙 entry. _("...") 走 LuCI i18n; phase 0 没准备中文 .po
-    -- 文件, 直接 hardcode 中文字符串 (LuCI 默认 zh_cn 没 .po 也能 fallback).
-    --
-    -- brand 信息从 uci 读 — postinst 写 'brand' 字段. 没 uci 时
-    -- fallback "SCloud VPN" 避免 LuCI menu 空白.
     local uci = require("luci.model.uci").cursor()
     local brand = uci:get("sc-station", "config", "brand") or "SCloud VPN"
+    local token = uci:get("sc-station", "config", "auth_token") or ""
+    local logged_in = (token ~= "")
 
-    -- 主菜单. controller "sc-station" / action "overview" → URL
-    -- `/cgi-bin/luci/admin/services/sc-station/overview`.
-    entry({"admin", "services", "sc-station"}, alias("admin", "services",
-        "sc-station", "overview"), brand, 60)
+    -- 主菜单 entry — 永远显示, alias 走 dispatch (登录/未登录页区分在 dispatch
+    -- 行为里, 不在 menu 里).
+    entry({"admin", "services", "sc-station"},
+        alias("admin", "services", "sc-station", "main"),
+        brand, 60)
 
-    -- Overview 子页 — CBI 渲染.
-    entry({"admin", "services", "sc-station", "overview"},
-        cbi("sc-station/overview"), _("概览"), 10)
+    -- 主入口: 已登录 → overview, 未登录 → login.
+    if logged_in then
+        entry({"admin", "services", "sc-station", "main"},
+            cbi("sc-station/overview"), _("概览"), 10)
+    else
+        entry({"admin", "services", "sc-station", "main"},
+            cbi("sc-station/login"), _("登录"), 10)
+    end
 
-    -- phase 1+ 加:
-    --   * "节点" 子页 — 节点列表 + 切换
-    --   * "日志" 子页 — tail /tmp/log/sc-station/mihomo.log
-    --   * "状态" JSON endpoint — AJAX 拉 running/stopped + mihomo
-    --     /traffic stats
+    -- Logout action — 清 token + 回登录页. POST only 防 CSRF 误触.
+    entry({"admin", "services", "sc-station", "logout"},
+        post(do_logout), nil).leaf = true
+
+    -- 状态 JSON endpoint — overview 页 AJAX 拉 mihomo 当前状态 (run/stop +
+    -- 已选节点). 单独 endpoint 是因为 CBI 渲染时不方便实时拉 mihomo.
+    entry({"admin", "services", "sc-station", "status"},
+        call("action_status"), nil).leaf = true
+
+    -- 刷新订阅 action — POST, 调 sc-api.sh getSubscribe + 写 UCI.
+    entry({"admin", "services", "sc-station", "refresh_subscribe"},
+        post(action_refresh_subscribe), nil).leaf = true
+
+    -- 启 / 停 mihomo — POST, 走 /etc/init.d/sc-station.
+    entry({"admin", "services", "sc-station", "start"},
+        post(action_start), nil).leaf = true
+    entry({"admin", "services", "sc-station", "stop"},
+        post(action_stop), nil).leaf = true
+end
+
+function do_logout()
+    local uci = require("luci.model.uci").cursor()
+    uci:set("sc-station", "config", "auth_token", "")
+    uci:set("sc-station", "config", "subscription_url", "")
+    uci:commit("sc-station")
+    -- 停 mihomo 再回登录页 — 没订阅没法跑.
+    os.execute("/etc/init.d/sc-station stop 2>/dev/null")
+    luci.http.redirect(luci.dispatcher.build_url("admin", "services", "sc-station"))
+end
+
+function action_status()
+    local sys = require("luci.sys")
+    local uci = require("luci.model.uci").cursor()
+    local running = (sys.call("pgrep -x sccore >/dev/null") == 0) or
+                    (sys.call("pgrep -x mantouyun-core >/dev/null") == 0) or
+                    (sys.call("pgrep -x scloud-core >/dev/null") == 0)
+    luci.http.prepare_content("application/json")
+    luci.http.write_json({
+        running = running,
+        selected_node = uci:get("sc-station", "config", "selected_node") or "",
+        mode = uci:get("sc-station", "config", "mode") or "sidecar",
+    })
+end
+
+function action_refresh_subscribe()
+    local uci = require("luci.model.uci").cursor()
+    local token = uci:get("sc-station", "config", "auth_token") or ""
+    local panel = uci:get("sc-station", "config", "panel_url") or ""
+    if token == "" or panel == "" then
+        luci.http.status(401, "Not logged in")
+        return
+    end
+    -- 调 sc-api.sh getSubscribe, 写 UCI.
+    local cmd = string.format(
+        ". /usr/lib/sc-station/sc-api.sh && sc_api_set_panel '%s' && " ..
+        "sc_api_get_subscribe '%s' 2>/dev/null",
+        panel:gsub("'", "'\\''"), token:gsub("'", "'\\''"))
+    local handle = io.popen(cmd)
+    local sub_url = handle:read("*a")
+    handle:close()
+    sub_url = (sub_url or ""):gsub("%s+$", "")
+    if sub_url == "" then
+        luci.http.status(502, "Failed to refresh subscription")
+        return
+    end
+    uci:set("sc-station", "config", "subscription_url", sub_url)
+    uci:commit("sc-station")
+    -- 重启 mihomo 让新订阅生效.
+    os.execute("/etc/init.d/sc-station restart 2>/dev/null &")
+    luci.http.prepare_content("application/json")
+    luci.http.write_json({ ok = true, subscription_url = sub_url })
+end
+
+function action_start()
+    os.execute("/etc/init.d/sc-station start 2>/dev/null &")
+    luci.http.prepare_content("application/json")
+    luci.http.write_json({ ok = true })
+end
+
+function action_stop()
+    os.execute("/etc/init.d/sc-station stop 2>/dev/null")
+    luci.http.prepare_content("application/json")
+    luci.http.write_json({ ok = true })
 end

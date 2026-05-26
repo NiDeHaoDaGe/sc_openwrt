@@ -50,36 +50,52 @@ define Package/$(PKG_NAME)/description
   paste an OSS manifest URL, pick a node, click connect.
 endef
 
-# Build: phase 0 stub 没真编译, 实际只是 dispatch luasrc/htdocs/files
-# 装到 image. mihomo binary 来自 build-station.sh 在 docker 外部 fetch
-# 然后塞进 $(PKG_BUILD_DIR)/files/.
+# Build: 没 native compile, 全 Lua + shell + 预 fetch 好的 mihomo binary.
+# build-station.sh 在 Docker SDK 容器**之外**先把 mihomo binary 下到
+# ./files/sccore (跟 build-station.sh 同款约定), 这里 Makefile 直接
+# install copy. mihomo 跟 arch 强相关, build-station.sh 知道 arch
+# 选对应 binary, Makefile 不动脑筋.
 define Build/Compile
-	# phase 0 stub — phase 1 加 mihomo binary 复制 + maybe 任何 native
-	# 编译 (currently 无 native code, 全 Lua + JS + shell).
-	true
+	# 验证 mihomo binary 已经被 build-station.sh 放好.
+	test -x ./files/sccore || \
+		(echo "ERROR: ./files/sccore not found. Run tools/build-station.sh, " \
+		      "don't make this Makefile directly." >&2; exit 1)
 endef
 
-# 把 files/htdocs/luasrc 装到 image 对应路径.
+# 把 files/luasrc/htdocs 装到 image 对应路径.
 define Package/$(PKG_NAME)/install
+	# procd init script
 	$(INSTALL_DIR) $(1)/etc/init.d
 	$(INSTALL_BIN) ./files/sc-station.init $(1)/etc/init.d/sc-station
 
+	# UCI default config
 	$(INSTALL_DIR) $(1)/etc/config
 	$(INSTALL_CONF) ./files/sc-station.config $(1)/etc/config/sc-station
 
+	# Shell API client lib (LuCI Lua 通过 io.popen 调它)
+	$(INSTALL_DIR) $(1)/usr/lib/sc-station
+	$(INSTALL_BIN) ./files/sc-api.sh $(1)/usr/lib/sc-station/sc-api.sh
+
+	# LuCI Lua: controller + CBI models
 	$(INSTALL_DIR) $(1)/usr/lib/lua/luci/controller
 	$(INSTALL_DATA) ./luasrc/controller/sc-station.lua \
 		$(1)/usr/lib/lua/luci/controller/sc-station.lua
 
 	$(INSTALL_DIR) $(1)/usr/lib/lua/luci/model/cbi/sc-station
+	$(INSTALL_DATA) ./luasrc/model/cbi/sc-station/login.lua \
+		$(1)/usr/lib/lua/luci/model/cbi/sc-station/login.lua
 	$(INSTALL_DATA) ./luasrc/model/cbi/sc-station/overview.lua \
 		$(1)/usr/lib/lua/luci/model/cbi/sc-station/overview.lua
 
-	$(INSTALL_DIR) $(1)/www/luci-static/sc-station
-	# phase 1 加 JS / CSS / icon 复制 (htdocs/ 下).
+	# mihomo binary — build-station.sh 已经 fetch 进 ./files/sccore,
+	# Makefile 直接 install. 路径 /usr/bin/sccore 跟 sc-station.init
+	# 的 SC_BIN 一致. phase 3 改 brand-specific 命名 (sccore /
+	# mantouyun-core).
+	$(INSTALL_DIR) $(1)/usr/bin
+	$(INSTALL_BIN) ./files/sccore $(1)/usr/bin/sccore
 
-	# phase 1 加 mihomo binary 装到 /usr/bin/sccore (或 station-specific
-	# name).
+	# phase 1 还没加 LuCI 静态资源 (icon / CSS / JS), CBI HTML 内联
+	# 够用. phase 2 LAN 设备列表 / 节点列表 UI 复杂了再拆 htdocs/.
 endef
 
 # postinst: 装完 enable + start 服务. uninstall 时反过来.
