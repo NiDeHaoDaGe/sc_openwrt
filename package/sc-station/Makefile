@@ -24,6 +24,13 @@ PKG_RELEASE:=1
 PKG_LICENSE:=Proprietary
 PKG_MAINTAINER:=SCloud Family <noreply@example.com>
 
+# mihomo 是 Go static binary, 没 ELF .dynamic section. OpenWRT 默认
+# 对所有 $(INSTALL_BIN) 文件跑 rstrip.sh → patchelf 设 rpath, patchelf
+# 在 static binary 上 fail. 跳过 strip — 二进制本身已经 strip 过 (mihomo
+# release tarball 默认 stripped).
+STRIP:=:
+RSTRIP:=:
+
 include $(INCLUDE_DIR)/package.mk
 
 # Package 定义 — Section 跟 OpenClash / openclash 之类一致放 net/

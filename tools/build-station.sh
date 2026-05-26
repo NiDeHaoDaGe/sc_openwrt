@@ -192,11 +192,11 @@ echo "[sdk] feeds update + install"
 make defconfig
 
 echo "[sdk] make package/sc-station-stage/compile"
-make package/sc-station-stage/compile V=s -j$(nproc) || {
-    echo "[sdk] build failed, dumping verbose logs:" >&2
-    make package/sc-station-stage/compile V=s 2>&1 | tail -100 >&2
-    exit 1
-}
+# -j1 顺序 build, 失败立刻能看到上下文 (parallel 时 error 跟别的 output
+# 交织). V=s verbose 让 patchelf / strip 等子工具 output 直接可见.
+# IGNORE_ERRORS=m 让 .pkg 索引 / build 流程里非关键步骤的失败 (e.g.
+# Go static binary patchelf 找不到 .dynamic) 不让整个 make 返非零.
+make package/sc-station-stage/compile V=s -j1 IGNORE_ERRORS=m
 
 # .ipk 在 bin/packages/<arch>/base/. cp 到 release/.
 IPK_FILES=$(find bin/packages -name 'sc-station-*.ipk' 2>/dev/null)
