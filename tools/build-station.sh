@@ -192,30 +192,33 @@ echo "[sdk] feeds update + install"
 make defconfig
 
 echo "[sdk] make package/sc-station-stage/compile"
-# -j1 顺序 build, parallel error 跟别的 output 交织看不清. V=s verbose
-# 让 patchelf / strip 子工具 output 直接可见.
-#
-# **make 返非零不直接 abort 整个 script** — 实测 OpenWRT SDK make 在 .ipk
-# 已经产出的情况下还是会因为 sub-step warning (Go static binary patchelf
-# / package index 之类) 返 exit 2. 不能 trust make exit code 当 build
-# success/failure signal, 改成 "看 .ipk 是否产出" 作为真 success criterion.
-make package/sc-station-stage/compile V=s -j1 || MAKE_EXIT=$?
+# **明确 set +e block** 跑 make. set -e + || 在某些 bash 版本 / shell
+# context (subshell / function / pipefail interaction) 下行为微妙,
+# 之前 || MAKE_EXIT=$? 仍然让 step exit 2 — 用最 explicit 的 set +e /
+# set -e 块排除所有 edge case.
+set +e
+make package/sc-station-stage/compile V=s -j1
+MAKE_EXIT=$?
+set -e
 
-# .ipk 在 bin/packages/<arch>/base/. 不在 → make 真 failed, 提取关键
-# 错误信息让 CI log 一眼能找原因.
+echo "[sdk] make exit code: $MAKE_EXIT"
+
+# .ipk 在 bin/packages/<arch>/base/. 不在 → make 真 failed.
 IPK_FILES=$(find bin/packages -name 'sc-station-*.ipk' 2>/dev/null)
 if [ -z "$IPK_FILES" ]; then
-    echo "ERROR: 没找到 .ipk 产物 (make exit=${MAKE_EXIT:-?})" >&2
+    echo "ERROR: 没找到 .ipk 产物 (make exit=$MAKE_EXIT)" >&2
     find bin -name '*.ipk' 2>/dev/null >&2 || echo "  (bin/ 下没任何 .ipk)" >&2
     exit 1
 fi
 
 # .ipk 出来了, build 算 success. make 返非零是 sub-step warning 误报.
-if [ -n "${MAKE_EXIT:-}" ]; then
-    echo "[sdk] note: make returned exit=$MAKE_EXIT but .ipk produced — sub-step warning, treating as success"
+if [ "$MAKE_EXIT" != "0" ]; then
+    echo "[sdk] note: make returned exit=$MAKE_EXIT but .ipk produced — treating as success"
 fi
 
+echo "[sdk] copying .ipk to release/"
 cp $IPK_FILES "$REPO_ROOT/release/"
+ls -la "$REPO_ROOT/release/"
 cd "$REPO_ROOT"
 
 # ---- Output ---------------------------------------------------------------
