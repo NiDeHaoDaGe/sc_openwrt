@@ -67,7 +67,7 @@ jobs:
           fi
           echo "list=$list" >> "$GITHUB_OUTPUT"
 
-      - name: Build (phase 1: real Docker SDK build)
+      - name: Build (Docker SDK)
         run: |
           set -euo pipefail
           for st in ${{ steps.stations.outputs.list }}; do
