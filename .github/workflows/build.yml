@@ -67,7 +67,7 @@ jobs:
           fi
           echo "list=$list" >> "$GITHUB_OUTPUT"
 
-      - name: Build (phase 0 stub — dry run)
+      - name: Build (phase 1: real Docker SDK build)
         run: |
           set -euo pipefail
           for st in ${{ steps.stations.outputs.list }}; do
@@ -77,5 +77,16 @@ jobs:
             done
           done
 
-      # phase 3 加: upload .ipk artifact + Release attach.
-      # 当前 phase 0 没产物, 跳.
+      - name: Upload .ipk artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: sc-openwrt-ipk-${{ github.sha }}
+          path: release/*.ipk
+          retention-days: 14
+
+      # Tag push 自动 attach (phase 3 启用, 现在 manual only 一致策略).
+      # - name: Attach to release
+      #   if: startsWith(github.ref, 'refs/tags/v')
+      #   uses: softprops/action-gh-release@v2
+      #   with:
+      #     files: release/*.ipk
