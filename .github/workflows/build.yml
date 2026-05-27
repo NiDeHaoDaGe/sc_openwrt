@@ -11,7 +11,7 @@ on:
   workflow_dispatch:
     inputs:
       station:
-        description: 'Station (scloud / mantouyun / all)'
+        description: 'Station (scloud / mantouyun / cucucloud / 502cloud / all)'
         required: true
         default: 'all'
         type: choice
@@ -19,6 +19,8 @@ on:
           - all
           - scloud
           - mantouyun
+          - cucucloud
+          - 502cloud
       arch:
         description: 'Target arch (x86_64 = 软路由 VM, aarch64_generic = ARM64 路由)'
         required: true
