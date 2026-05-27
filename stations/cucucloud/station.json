@@ -1,0 +1,20 @@
+{
+  "brand": "CucuCloud",
+  "name": "cucucloud",
+  "exeName": "cucucloud.exe",
+  "appId": "{{3428ba6a-62ad-45a0-bfe9-a86cb579f958}",
+  "publisher": "CucuCloud",
+  "copyright": "Copyright (C) 2026 CucuCloud. All rights reserved.",
+  "ossUrls": [
+    "https://dbzk-1328448329.cos.ap-guangzhou.myqcloud.com/hi.json",
+    "https://dbzk.oss-cn-shanghai.aliyuncs.com/hi.json"
+  ],
+  "apiEndpoints": [
+    "https://dbzk.api.97nr.com"
+  ],
+  "panelEndpoints": [
+    "https://11.cucucloud.cc"
+  ],
+  "secPassword": "33877516d8d79effafa5ffea5bf80daaa49jis56005d1fb0",
+  "crispWebsiteId": "36eeda47-3c28-48e0-b5db-e8469d1f88d4"
+}

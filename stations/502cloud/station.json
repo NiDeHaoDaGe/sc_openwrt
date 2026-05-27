@@ -1,0 +1,20 @@
+{
+  "brand": "502云",
+  "name": "502cloud",
+  "exeName": "502cloud.exe",
+  "appId": "{{1a5a3cc9-5dc5-4503-9a50-428eccffa908}",
+  "publisher": "502Cloud",
+  "copyright": "Copyright (C) 2026 502Cloud. All rights reserved.",
+  "ossUrls": [
+    "https://502-1328448329.cos.ap-guangzhou.myqcloud.com/hi.json",
+    "https://502k.oss-cn-shanghai.aliyuncs.com/hi.json"
+  ],
+  "apiEndpoints": [
+    "https://502k.api.97nr.com"
+  ],
+  "panelEndpoints": [
+    "https://1.502jsq.top"
+  ],
+  "secPassword": "33877516d8d79effafa5ffea5bf80daaa4902156005d1fb0",
+  "crispWebsiteId": "e00f207d-1f50-4fb5-b977-b7441c244d68"
+}
