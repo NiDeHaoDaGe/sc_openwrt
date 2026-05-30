@@ -1,0 +1,20 @@
+{
+  "brand": "Kmlab",
+  "name": "kmlab",
+  "exeName": "kmlab.exe",
+  "appId": "{{36579ec4-ddf1-4b46-a9a8-af17ebc1b97d}",
+  "publisher": "Kmlab",
+  "copyright": "Copyright (C) 2026 Kmlab. All rights reserved.",
+  "ossUrls": [
+    "https://km-1328448329.cos.ap-shanghai.myqcloud.com/hi.json",
+    "https://km8.oss-cn-shanghai.aliyuncs.com/hi.json"
+  ],
+  "apiEndpoints": [
+    "https://kmk.api.97nr.com"
+  ],
+  "panelEndpoints": [
+    "https://111.kmlab.cc"
+  ],
+  "secPassword": "33877516d8d79effafa5ffea5bf80daaa4922156005d1fb0",
+  "crispWebsiteId": "18969868-9b50-4139-b604-b357447969fe"
+}

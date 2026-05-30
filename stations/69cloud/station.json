@@ -1,0 +1,20 @@
+{
+  "brand": "69云",
+  "name": "69cloud",
+  "exeName": "69cloud.exe",
+  "appId": "{{07303122-d5fb-4e54-906b-d7bfdbeedb5b}",
+  "publisher": "69Cloud",
+  "copyright": "Copyright (C) 2026 69Cloud. All rights reserved.",
+  "ossUrls": [
+    "https://69-1328448329.cos.ap-shanghai.myqcloud.com/hi.json",
+    "https://69k.oss-cn-guangzhou.aliyuncs.com/hi.json"
+  ],
+  "apiEndpoints": [
+    "https://6699k.api.97nr.com"
+  ],
+  "panelEndpoints": [
+    "https://111.69jiasu.cc"
+  ],
+  "secPassword": "33877516d8d79effafa5ffea5bf80daaa4922156005d1fb0",
+  "crispWebsiteId": "e00f207d-1f50-4fb5-b977-b7441c244d68"
+}
