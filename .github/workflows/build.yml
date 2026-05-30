@@ -1,11 +1,12 @@
 name: Build OpenWRT .ipk
 
-# Per-(station, arch) OpenWRT .ipk build. 跟 sc_linux build-linux.yml
-# 同款 dispatch-only policy.
+# Per-(station, arch) OpenWRT .ipk build. matrix fanout — 每个 (station,
+# arch) 一个独立 job + 独立 artifact, 失败隔离, 用户下载到的每个 zip
+# 只含一个 .ipk (而不是把所有 station × arch 混打一个大 zip).
 #
-# Linux runner 免费 + Docker 自带, 不像 mac runner 10× 计费 — 理论上
-# 可以 push 自动 trigger, 但 phase 0 阶段先 manual only. phase 3 真出
-# .ipk Release 时考虑 tag-triggered auto build.
+# Linux runner 免费, 不像 mac runner 10× 计费 — 理论上可以 push 自动
+# trigger, 但 phase 0/1 阶段先 manual only. phase 3 真出 Release 时考虑
+# tag-triggered auto build.
 
 on:
   workflow_dispatch:
@@ -24,77 +25,82 @@ on:
       arch:
         description: 'Target arch (x86_64 = 软路由 VM, aarch64_generic = ARM64 路由)'
         required: true
-        default: 'x86_64'
+        # **default = all** —— 之前 default 是 x86_64, 用户跑 workflow
+        # 不改下拉就只出 x86 .ipk, ARM 永远不被打包出来。改 all 让默认
+        # 行为出全 arch, 想单 arch 再手动选下拉。
+        default: 'all'
         type: choice
         options:
+          - all
           - x86_64
           - aarch64_generic
-          - all
 
 permissions:
   contents: write
 
 jobs:
-  # phase 0 stub — 实际不出 .ipk, 只跑 build-station.sh dry-run print
-  # 应该跑的步骤. phase 3 才真正用 Docker SDK 出 .ipk.
-  build:
+  # enumerate 在 ubuntu runner 上把 inputs 转成 matrix.include 笛卡尔积,
+  # 输出 JSON 给下面的 build job. 这样 build job 可以 fail-fast: false +
+  # 每个 (station, arch) 独立 job, 失败隔离, artifact 自然分开。
+  enumerate:
     runs-on: ubuntu-22.04
+    outputs:
+      matrix: ${{ steps.list.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install jq
+        run: sudo apt-get update && sudo apt-get install -y jq
+      - id: list
+        run: |
+          set -euo pipefail
+          if [ "${{ inputs.station }}" = "all" ]; then
+            stations=$(find stations -mindepth 2 -maxdepth 2 -name station.json -printf '%h\n' \
+                       | xargs -n1 basename | jq -R . | jq -sc .)
+          else
+            stations='["${{ inputs.station }}"]'
+          fi
+          if [ "${{ inputs.arch }}" = "all" ]; then
+            arches='["x86_64","aarch64_generic"]'
+          else
+            arches='["${{ inputs.arch }}"]'
+          fi
+          # 笛卡尔积 → matrix.include 数组。每条 {station, arch} 对应
+          # build job 的一个 matrix combination。
+          matrix=$(jq -cn --argjson s "$stations" --argjson a "$arches" \
+            '{include: [$s[] as $st | $a[] as $ar | {station: $st, arch: $ar}]}')
+          echo "Matrix: $matrix"
+          echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
+
+  # build: matrix 平铺 (station × arch). 每个 combination 独立 job,
+  # fail-fast: false 一个 fail 不影响其他。每个 job 末尾自己 upload
+  # 一个 artifact, 名字带 station + arch, 内容是单一 .ipk。
+  build:
+    needs: enumerate
+    runs-on: ubuntu-22.04
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJson(needs.enumerate.outputs.matrix) }}
     steps:
       - uses: actions/checkout@v4
 
       - name: Install deps
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y jq
-
-      - name: Enumerate stations
-        id: stations
-        run: |
-          if [ "${{ inputs.station }}" = "all" ]; then
-            list=$(find stations -mindepth 2 -maxdepth 2 -name station.json -printf '%h\n' \
-                | xargs -n1 basename | tr '\n' ' ')
-          else
-            list="${{ inputs.station }}"
-          fi
-          echo "list=$list" >> "$GITHUB_OUTPUT"
-
-      - name: Enumerate arches
-        id: arches
-        run: |
-          if [ "${{ inputs.arch }}" = "all" ]; then
-            list="x86_64 aarch64_generic"
-          else
-            list="${{ inputs.arch }}"
-          fi
-          echo "list=$list" >> "$GITHUB_OUTPUT"
+        run: sudo apt-get update && sudo apt-get install -y jq
 
       - name: Build (OpenWRT SDK)
-        # 不用 set -e — 让单个 (station, arch) build fail 不 abort 整个
-        # step. 跑完所有 archs, 任何成功的 .ipk 都上传 artifact. 末尾汇总
-        # 失败 list, 失败时 exit 非零让 step 标 fail (但 artifact upload
-        # step continue-on-error 会跑到).
-        continue-on-error: true
-        run: |
-          set -uo pipefail
-          FAILED=""
-          for st in ${{ steps.stations.outputs.list }}; do
-            for ar in ${{ steps.arches.outputs.list }}; do
-              echo "=== station=$st arch=$ar ==="
-              if ! bash tools/build-station.sh "$st" "$ar"; then
-                FAILED="$FAILED $st/$ar"
-              fi
-            done
-          done
-          if [ -n "$FAILED" ]; then
-            echo "::warning::Failed builds:$FAILED" >&2
-            exit 1
-          fi
+        # 单 (station, arch), 失败让 step exit 非零 → job fail.
+        # matrix fail-fast: false 保证其他 job 继续。
+        run: bash tools/build-station.sh "${{ matrix.station }}" "${{ matrix.arch }}"
 
-      - name: Upload .ipk artifacts
+      - name: Upload .ipk
         uses: actions/upload-artifact@v4
         with:
-          name: sc-openwrt-ipk-${{ github.sha }}
-          path: release/*.ipk
+          # 每个 (station, arch) 一个独立 artifact, 用户下载到的 zip
+          # 里只有一个 .ipk, 不需要从混合包里挑。
+          name: sc-openwrt-${{ matrix.station }}-${{ matrix.arch }}-${{ github.sha }}
+          # build-station.sh 写到 release/sc-station-<station>_*.ipk
+          # (PKG_ARCH 没声明时 OpenWRT 标 _all.ipk, 声明后是 _<arch>.ipk).
+          path: release/sc-station-${{ matrix.station }}_*.ipk
+          if-no-files-found: error
           retention-days: 14
 
       # Tag push 自动 attach (phase 3 启用, 现在 manual only 一致策略).
@@ -102,4 +108,4 @@ jobs:
       #   if: startsWith(github.ref, 'refs/tags/v')
       #   uses: softprops/action-gh-release@v2
       #   with:
-      #     files: release/*.ipk
+      #     files: release/sc-station-${{ matrix.station }}_*.ipk
