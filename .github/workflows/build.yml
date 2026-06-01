@@ -24,6 +24,8 @@ on:
           - 502cloud
           - 69cloud
           - kmlab
+          - 22cloud
+          - 77wiz
       arch:
         description: 'Target arch (x86_64 = 软路由 VM, aarch64_generic = ARM64 路由)'
         required: true

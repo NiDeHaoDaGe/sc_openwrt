@@ -1,0 +1,20 @@
+{
+  "brand": "77Wiz",
+  "name": "77wiz",
+  "exeName": "77wiz.exe",
+  "appId": "{{0500874c-5179-48d7-b391-a0af28671f7e}",
+  "publisher": "77wiz",
+  "copyright": "Copyright (C) 2026 77Wiz. All rights reserved.",
+  "ossUrls": [
+    "https://77-1328448329.cos.ap-shanghai.myqcloud.com/hi.json",
+    "https://77k.oss-cn-guangzhou.aliyuncs.com/hi.json"
+  ],
+  "apiEndpoints": [
+    "https://77k.api.97nr.com"
+  ],
+  "panelEndpoints": [
+    "https://111.77wiz.cc"
+  ],
+  "secPassword": "33877516d8d79effafa5ffea5bf80daaa4922156005d1fb0",
+  "crispWebsiteId": "d4b676a8-d75c-41de-b3ca-492339236901"
+}

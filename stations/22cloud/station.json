@@ -1,0 +1,20 @@
+{
+  "brand": "22云",
+  "name": "22cloud",
+  "exeName": "22cloud.exe",
+  "appId": "{{d9abfd4e-d70d-4514-a552-574058ce0715}",
+  "publisher": "22Cloud",
+  "copyright": "Copyright (C) 2026 22Cloud. All rights reserved.",
+  "ossUrls": [
+    "https://22-1328448329.cos.ap-shanghai.myqcloud.com/hi.json",
+    "https://228k.oss-cn-guangzhou.aliyuncs.com/hi.json"
+  ],
+  "apiEndpoints": [
+    "https://22k.api.97nr.com"
+  ],
+  "panelEndpoints": [
+    "https://111.22jsq.cc"
+  ],
+  "secPassword": "33877516d8d79effafa5ffea5bf80daaa4922156005d1fb0",
+  "crispWebsiteId": "4dc362ad-7fb8-41b5-aa73-202d10264919"
+}
