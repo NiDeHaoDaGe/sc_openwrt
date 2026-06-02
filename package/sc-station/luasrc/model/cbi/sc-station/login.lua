@@ -26,11 +26,8 @@ m = SimpleForm("sc_station_login",
 
 m.reset = false
 
--- 显示 panel base URL (UCI 里 build-station.sh 写入, 用户不动). 让用户
--- 知道在登录到哪个面板.
-local panel_url = uci:get("sc-station", "config", "panel_url") or "(未配置)"
-s = m:section(SimpleSection, "", "登录到: " .. panel_url)
-
+-- **不在登录页显示后端 URL** —— 避免把中间件/面板地址暴露给用户, 也防
+-- 截图外泄。(handle() 里自己 uci:get panel_url 调 API, 不依赖这里显示。)
 s = m:section(SimpleSection, "", "")
 
 email = s:option(Value, "email", "邮箱")
