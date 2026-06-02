@@ -83,8 +83,15 @@ sc_api_login() {
     #   { "data": { "token": "<...>", "auth_data": "<...>", "is_admin": 0 } }
     # 或 error:
     #   { "message": "用户名或密码错误" }
+    #
+    # ⚠️ **认证 token 是 auth_data, 不是 token** —— auth_data 才是后续 API
+    # 的 Authorization header 值 (跟桌面/手机 client auth.dart 完全一致:
+    # 它存 data['auth_data'] 当 token, 用它做 Authorization)。data.token 是
+    # 另一个东西 (订阅相关), 拿它做 Authorization 会 401 / 或登录返回里压根
+    # 没 token 字段 → 取到空直接误报"登录失败"。取错字段 = OpenWrt 端登录
+    # 一直失败的真因 (之前用假密码只测到 endpoint 通, 没走到取字段这步)。
     local token
-    token=$(printf '%s' "$resp" | jq -r '.data.token // empty')
+    token=$(printf '%s' "$resp" | jq -r '.data.auth_data // empty')
     if [ -z "$token" ]; then
         local msg
         msg=$(printf '%s' "$resp" | jq -r '.message // "unknown"')
