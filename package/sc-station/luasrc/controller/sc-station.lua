@@ -25,8 +25,14 @@ function index()
         entry({"admin", "services", "sc-station", "main"},
             cbi("sc-station/overview"), _("概览"), 10)
     else
+        -- ⚠️ login.lua 是 SimpleForm, **必须用 form() 不能用 cbi()** ——
+        -- cbi() 是给 Map (UCI 配置表单) 的, 它用 cbi.htm 模板; SimpleForm
+        -- 要用 simpleform.htm 模板 (form() 才挂对)。两者 CSRF token 字段
+        -- 注入/校验机制不同, 错配会让登录提交报 "表单令牌不匹配 / Form
+        -- token mismatch" (POST token ≠ session authtoken), 请求根本进不到
+        -- m.handle。overview 是 Map 所以下面继续用 cbi() 是对的。
         entry({"admin", "services", "sc-station", "main"},
-            cbi("sc-station/login"), _("登录"), 10)
+            form("sc-station/login"), _("登录"), 10)
     end
 
     -- Logout action — 清 token + 回登录页. POST only 防 CSRF 误触.

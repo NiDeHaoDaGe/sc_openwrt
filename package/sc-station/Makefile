@@ -44,10 +44,15 @@ define Package/$(PKG_NAME)
   #   curl             — 拉订阅 + sc-station.init 用 (echo + curl)
   #   jq               — sc-station.init 解析 station.json + mihomo
   #                       /configs HTTP API response
-  #   luci-base        — LuCI 自家依赖, dispatch/cbi 用
+  #   luci-base        — LuCI 自家依赖, dispatch 用
+  #   luci-compat      — **旧 server-side CBI (Map/SimpleForm + form()/cbi()
+  #                       dispatch) 在 OpenWrt 21.02+ 已挪进 luci-compat,
+  #                       luci-base 不再含旧 CBI 渲染**。我们 login.lua /
+  #                       overview.lua 用的就是旧 CBI, 不显式依赖它在纯新
+  #                       LuCI 环境会找不到 luci.cbi / simpleform 模板。
   #   kmod-nft-tproxy  — phase 2 透明代理需要 (nftables tproxy)
   #                       phase 0 stub 不严格要这个, 留到 phase 2 加
-  DEPENDS:=+ca-bundle +curl +jq +luci-base
+  DEPENDS:=+ca-bundle +curl +jq +luci-base +luci-compat
   PKGARCH:=all
 endef
 

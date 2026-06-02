@@ -45,7 +45,10 @@ NAME="$(jq -er .name "$JSON")"
 PANEL_URL="$(jq -er '.apiEndpoints[0]' "$JSON")"
 # phase 1 — global version. phase 3 改读 root VERSION file 或 git tag.
 VERSION="${VERSION:-5.0.0}"
-RELEASE="${RELEASE:-1}"
+# RELEASE 2: form() 修「表单令牌不匹配」后重 build。VERSION 还是 5.0.0,
+# 不 bump RELEASE 的话 opkg 看同版本号 (5.0.0-1) 会拒绝覆盖 ("已是最新"),
+# 用户得 --force-reinstall。bump 到 2 后 opkg / LuCI 软件页正常识别升级。
+RELEASE="${RELEASE:-2}"
 
 # mihomo binary 命名: GitHub MetaCubeX/mihomo release 用 arch tag.
 # build-linux.yml (sc_linux) v1.19.24 实测过, 我们用同款.
