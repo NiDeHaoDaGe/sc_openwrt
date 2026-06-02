@@ -37,7 +37,12 @@ command -v tar >/dev/null 2>&1 || { echo "tar not found" >&2; exit 1; }
 
 BRAND="$(jq -er .brand "$JSON")"
 NAME="$(jq -er .name "$JSON")"
-PANEL_URL="$(jq -er '.panelEndpoints[0]' "$JSON")"
+# **用 apiEndpoints (中间件) 而不是 panelEndpoints (panel 直连)** —— panel
+# 直连地址(如 11.mantouyun.xyz)的 /api/v1 被 nginx 挡返 404(实测确认), 真正
+# 的 Xboard API 走中间件(如 nmt.api.97nr.com, 实测明文转发 JSON 200)。跟
+# Flutter 桌面/手机客户端一致(它们也是用 OSS-discovered/apiEndpoints, 从不
+# 直连 panelEndpoints 调 API)。变量名沿用 PANEL_URL 但实际是 API base。
+PANEL_URL="$(jq -er '.apiEndpoints[0]' "$JSON")"
 # phase 1 — global version. phase 3 改读 root VERSION file 或 git tag.
 VERSION="${VERSION:-5.0.0}"
 RELEASE="${RELEASE:-1}"

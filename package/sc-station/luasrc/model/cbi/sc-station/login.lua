@@ -16,8 +16,12 @@ local nixio = require("nixio")
 
 local m, s, o
 
+-- 标题用 station 的 brand (build-station.sh 写进 UCI), 不要硬编码 ——
+-- 否则所有站点都显示 "SCloud VPN", 馒头云等站点品牌名就错了。
+local brand = uci:get("sc-station", "config", "brand") or "SCloud"
+
 m = SimpleForm("sc_station_login",
-    "登录 SCloud VPN",
+    "登录 " .. brand,
     "用桌面 / 手机 客户端同一组账号密码登录, 系统会自动获取订阅链接.")
 
 m.reset = false
