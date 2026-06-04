@@ -221,21 +221,23 @@ sc_api_fetch_yaml() {
     [ -n "$out_file" ] || { echo "sc-api: fetch_yaml needs output path" >&2; return 2; }
     [ -n "$SC_API_PANEL" ] || { echo "sc-api: panel URL not set" >&2; return 2; }
 
-    local yaml
-    yaml=$(curl -sS --max-time 25 -A "clash.meta" \
-        "${SC_API_PANEL}/api/v1/client/subscribe?token=${sub_token}&flag=meta" 2>/dev/null)
-    case "$yaml" in
-        *proxies:*)
-            mkdir -p "$(dirname "$out_file")"
-            printf '%s' "$yaml" > "$out_file"
-            chmod 600 "$out_file"  # 含节点 IP/密码, 不让 LAN 用户随便 cat
-            return 0
-            ;;
-        *)
-            echo "sc-api: subscribe YAML invalid (body has no proxies:)" >&2
-            return 1
-            ;;
-    esac
+    mkdir -p "$(dirname "$out_file")"
+    # curl **直接写文件** (-o), 不经 shell 变量 —— 订阅 YAML 几十 KB (多节点),
+    # 塞进 busybox ash 变量再 `case` 匹配不可靠: 大 body 下 case 假阴性 = "no
+    # proxies" 误报 (真机实测手动 curl 能拿到完整 YAML, 但 fetch_yaml 的
+    # yaml=$(curl) + case 却报 no proxies)。grep 处理大文件稳。
+    curl -sS --max-time 25 -A "clash.meta" -o "$out_file" \
+        "${SC_API_PANEL}/api/v1/client/subscribe?token=${sub_token}&flag=meta" 2>/dev/null
+
+    # 有效 mihomo YAML 判据: 有 proxies: (内联节点) 或 proxy-providers: (订阅
+    # provider)。不看 HTTP 状态码 (Xboard 反扫描 404 也可能是成功)。
+    if grep -Eq '^(proxies|proxy-providers):' "$out_file" 2>/dev/null; then
+        chmod 600 "$out_file"  # 含节点 IP/密码, 不让 LAN 用户随便 cat
+        return 0
+    fi
+    echo "sc-api: subscribe YAML invalid (no proxies/proxy-providers in body)" >&2
+    rm -f "$out_file"  # 删掉无效内容, 不留脏文件
+    return 1
 }
 
 # 一站式: getSubscribe 拿 token → fetch YAML 写本地。login / refresh 都用它,

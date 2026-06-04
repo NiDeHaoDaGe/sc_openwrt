@@ -76,7 +76,12 @@ VERSION="${VERSION:-5.0.0}"
 #  10 = 登录失败也进概览页(手动刷新, 不卡登录页) + overview"已获取"判断改看
 #       subscribe.yaml 文件(不看废弃 subscription_url) + logout 改 call 接受
 #       GET(修点退出跳 405)
-RELEASE="${RELEASE:-10}"
+#  11 = 修 mihomo 起不来真因: prepare_config strip panel 重复 top-level key
+#       (否则我们的 override + panel config 同名 key 重复, mihomo yaml.v3 报
+#       "mapping key already defined" 启动即崩日志空), 用 panel 的 fake-ip dns
+#       不再注入自己的; fetch_yaml 改 curl -o 文件 + grep (busybox ash case 大
+#       body 假阴性 = "no proxies" 误报真因)
+RELEASE="${RELEASE:-11}"
 
 # mihomo binary 命名: GitHub MetaCubeX/mihomo release 用 arch tag.
 # build-linux.yml (sc_linux) v1.19.24 实测过, 我们用同款.

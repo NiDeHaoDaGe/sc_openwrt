@@ -46,16 +46,34 @@ prepare_config() {
         return 1
     }
 
+    # **strip panel YAML 里我们要覆盖的 top-level key 块** —— 否则我们 append
+    # 的同名 key 跟 panel 的重复, mihomo (yaml.v3) 报 "mapping key already
+    # defined" **直接起不来**(真机实测启动即崩、日志空: 我们 prepend 的
+    # mixed-port/external-controller + panel 完整 config 同名 key 重复)。跟桌面端
+    # subscription.dart _patchYaml 一致。**保留** panel 的 dns (它的 fake-ip +
+    # 国内外 DoH 分流很完善, 我们的 tun.dns-hijack 劫持到它)、proxies、
+    # proxy-groups、rules、proxy-providers。
+    awk '
+        BEGIN { skip=0 }
+        /^(mixed-port|port|socks-port|redir-port|tproxy-port|external-controller|external-ui|secret|tun|allow-lan|bind-address|mode|log-level):/ { skip=1; next }
+        skip && /^[^ \t#]/ { skip=0 }
+        !skip { print }
+    ' "$raw" > "$SC_CONFIG"
+
+    # append 我们的 override (top-level key 无序, 上面已 strip panel 的同名 key)
     {
+        echo ""
         echo "# === sc-station overrides (init.d) ==="
         echo "mixed-port: $mixed_port"
-        echo "external-controller: 0.0.0.0:$controller_port"
+        echo "allow-lan: true"
+        echo "bind-address: '*'"
+        echo "mode: rule"
         echo "log-level: info"
+        echo "external-controller: 0.0.0.0:$controller_port"
         if [ "$mode" = "tun" ]; then
-            # 透明代理: mihomo 建 tun 接口 + auto-route/auto-redirect 自动下
-            # nftables 规则接管全 LAN 转发流量 (LAN 设备零配置, 不用手设 IP:7890)。
-            # DNS fake-ip + hijack 防 GFW 污染 (跟桌面端 feedback_gfw_needs_setdns
-            # 一套逻辑)。
+            # 透明代理: tun + auto-route/auto-redirect 自动下 nftables 接管全 LAN
+            # 转发 (设备零配置), dns-hijack 把 LAN 的 53 劫持到 mihomo (用 panel
+            # 的 fake-ip dns 解析, 防 GFW 污染)。
             echo "tun:"
             echo "  enable: true"
             echo "  stack: system"
@@ -65,22 +83,8 @@ prepare_config() {
             echo "  dns-hijack:"
             echo "    - any:53"
             echo "    - tcp://any:53"
-            echo "dns:"
-            echo "  enable: true"
-            echo "  listen: 0.0.0.0:1053"
-            echo "  ipv6: false"
-            echo "  enhanced-mode: fake-ip"
-            echo "  fake-ip-range: 198.18.0.1/16"
-            echo "  fake-ip-filter:"
-            echo "    - '*.lan'"
-            echo "    - '*.local'"
-            echo "  nameserver:"
-            echo "    - 223.5.5.5"
-            echo "    - 119.29.29.29"
         fi
-        echo "# === panel YAML below ==="
-        cat "$raw"
-    } > "$SC_CONFIG"
+    } >> "$SC_CONFIG"
 
     chmod 600 "$SC_CONFIG"  # 含节点密码, 不让 LAN 用户随便 cat
     return 0
