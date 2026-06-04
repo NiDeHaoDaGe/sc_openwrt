@@ -81,7 +81,10 @@ VERSION="${VERSION:-5.0.0}"
 #       "mapping key already defined" 启动即崩日志空), 用 panel 的 fake-ip dns
 #       不再注入自己的; fetch_yaml 改 curl -o 文件 + grep (busybox ash case 大
 #       body 假阴性 = "no proxies" 误报真因)
-RELEASE="${RELEASE:-11}"
+#  12 = phase 2 完全照搬 OpenClash: 自写 nft TPROXY (table inet sc_station) +
+#       dnsmasq DNS 劫持 (不用 mihomo 内置 TUN) + 完整 fake-ip DNS 国内外分流
+#       + ship geodata (修 MMDB invalid 国内卡) + 依赖换 kmod-nft-tproxy/socket
+RELEASE="${RELEASE:-12}"
 
 # mihomo binary 命名: GitHub MetaCubeX/mihomo release 用 arch tag.
 # build-linux.yml (sc_linux) v1.19.24 实测过, 我们用同款.
@@ -202,6 +205,22 @@ fi
 # install copy 到 /usr/bin/sccore).
 cp "$MIHOMO_BIN" "$BUILD_DIR/files/sccore"
 chmod +x "$BUILD_DIR/files/sccore"
+
+# ---- Fetch geodata (geoip.dat + geosite.dat) ------------------------------
+# mihomo GEOIP/GEOSITE 分流 (rules 里的 GEOIP,CN / GEOSITE,cn 直连) 需要。
+# geodata-mode: true 用 .dat。从 MetaCubeX/meta-rules-dat latest 下载打进 .ipk
+# —— **不让 mihomo 启动时下载** (真机实测 "MMDB invalid, remove and download"
+# 国内卡死)。OpenClash 也是 ship + 定期更新这俩。
+mkdir -p "$REPO_ROOT/_geodata_cache" "$BUILD_DIR/files/geodata"
+for gf in geoip.dat geosite.dat; do
+    GF_CACHE="$REPO_ROOT/_geodata_cache/$gf"
+    if [ ! -f "$GF_CACHE" ]; then
+        echo "[geodata] fetching $gf"
+        curl -fL --retry 3 -o "$GF_CACHE" \
+            "https://github.com/MetaCubeX/meta-rules-dat/releases/download/latest/$gf"
+    fi
+    cp "$GF_CACHE" "$BUILD_DIR/files/geodata/$gf"
+done
 
 # ---- Native SDK build (no Docker) -----------------------------------------
 # 之前 phase 1 试用 openwrtorg/sdk Docker image — 实际 image 不可靠

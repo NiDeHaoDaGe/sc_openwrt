@@ -1,97 +1,188 @@
 #!/bin/sh /etc/rc.common
 #
-# procd init script — phase 1 真实现.
+# procd init script — phase 2: TPROXY 透明代理 (照搬 OpenClash 方式)。
 #
-# 流程 (start_service):
-#   1. UCI 读 enabled / subscription_url / mixed_port / controller_port
-#   2. 没 subscription_url → exit 1 (LuCI 显示错误)
-#   3. curl 拉 subscription_url 拿真实 YAML (mihomo 用户级 client subscribe
-#      endpoint, panel 已经把订阅渲染成 mihomo-compatible YAML)
-#   4. patch YAML 注入我们的 mixed-port / external-controller / log-level
-#      (panel 默认值可能跟我们要的不一致)
-#   5. 写到 /etc/sc-station/config.yaml
-#   6. procd_open_instance + 起 mihomo (sccore / <station>-core)
-#   7. respawn on crash (网络挂 + mihomo 自己 panic 都覆盖)
+# 数据平面: 自写 nft TPROXY (tproxy.nft, 自建 table inet sc_station) + dnsmasq
+# DNS 劫持, **不用 mihomo 内置 TUN** —— 跟 OpenClash 一致 (它也强制 auto-route
+# :false 自己设路由表)。用户决策: 完全对齐 OpenClash, 便于长期跟进社区。
+#
+# 生命周期铁律 (经 OpenClash/SSClash/nikki 三者一致): 先起 mihomo 等 controller
+# ready, 再装 nft+ip rule, 最后配 dnsmasq; 停止反序; 每步幂等。
+#   start_service:   清残留 → procd 起 mihomo
+#   service_started: 等 9090 ready → nft -f → ip rule/route → dnsmasq drop-in
+#   stop_service:    恢复 dnsmasq → 清 nft+ip rule (幂等)
 
 START=99
 STOP=01
 USE_PROCD=1
 
-SC_BIN=/usr/bin/sccore        # phase 1 stub naming. phase 3 build-station.sh 改 brand-specific
+SC_BIN=/usr/bin/sccore        # phase 3 build-station.sh 改 brand-specific
 SC_CONFIG_DIR=/etc/sc-station
 SC_CONFIG=$SC_CONFIG_DIR/config.yaml          # patch 后给 mihomo 读的
-SC_SUBSCRIBE=$SC_CONFIG_DIR/subscribe.yaml    # LuCI 登录/刷新时拉好的原始节点 YAML (缓存)
+SC_SUBSCRIBE=$SC_CONFIG_DIR/subscribe.yaml    # 登录/刷新拉好的原始节点 YAML (缓存)
+SC_NFT=$SC_CONFIG_DIR/tproxy.nft              # TPROXY nftables 规则
 SC_LOG_DIR=/tmp/log/sc-station
-SC_LOG=$SC_LOG_DIR/mihomo.log
+SC_DNSMASQ=/tmp/dnsmasq.d/sc-station.conf     # dnsmasq DNS 劫持 drop-in
+
+# 参数 (必须跟 tproxy.nft 严格一致)
+TPROXY_PORT=7893
+DNS_PORT=1053
+FWMARK=0x162
+RT_TABLE=0x162
+RT_PREF=0x162
 
 uci_get() {
     uci -q get "sc-station.config.$1" 2>/dev/null
 }
 
-# 从本地 subscribe.yaml (LuCI 登录/刷新时拉好的) patch 出 mihomo config.yaml.
-# **不再 curl 订阅** —— subscribe_url 5 分钟过期 + 明文被挡 403, 改成登录时就
-# 拉好 YAML 存本地 (跟 Win10 缓存逻辑一致, 见 sc-api.sh sc_api_fetch_to_file),
-# 这里只 patch: prepend 我们要的 controller/port/log, TUN 模式再注入 tun/dns。
-# mihomo 取第一个同名 key, 我们的覆盖 panel YAML 的。
+# 从本地 subscribe.yaml patch 出 mihomo config.yaml (TPROXY 版)。
 prepare_config() {
     local mixed_port="$1"
     local controller_port="$2"
-    local mode="$3"
     local raw="$SC_SUBSCRIBE"
 
     mkdir -p "$SC_CONFIG_DIR" "$SC_LOG_DIR"
-
     [ -s "$raw" ] || {
         echo "sc-station: 节点配置 $raw 不存在, 先在 LuCI 登录拉节点" >&2
         return 1
     }
 
-    # **strip panel YAML 里我们要覆盖的 top-level key 块** —— 否则我们 append
-    # 的同名 key 跟 panel 的重复, mihomo (yaml.v3) 报 "mapping key already
-    # defined" **直接起不来**(真机实测启动即崩、日志空: 我们 prepend 的
-    # mixed-port/external-controller + panel 完整 config 同名 key 重复)。跟桌面端
-    # subscription.dart _patchYaml 一致。**保留** panel 的 dns (它的 fake-ip +
-    # 国内外 DoH 分流很完善, 我们的 tun.dns-hijack 劫持到它)、proxies、
-    # proxy-groups、rules、proxy-providers。
+    # **strip panel 的我们要覆盖的 top-level key 块** —— 否则同名 key 重复,
+    # mihomo (yaml.v3) 报 "mapping key already defined" 启动即崩。TPROXY 方案我们
+    # 注入**完整 dns** (fake-ip + listen 1053 给 dnsmasq 转发 + 国内外分流, 对齐
+    # OpenClash), 所以连 panel 的 dns/sniffer/profile/geodata 一起 strip。
+    # **保留** proxies/proxy-groups/rules/proxy-providers (节点和分流规则)。
     awk '
         BEGIN { skip=0 }
-        /^(mixed-port|port|socks-port|redir-port|tproxy-port|external-controller|external-ui|secret|tun|allow-lan|bind-address|mode|log-level):/ { skip=1; next }
+        /^(mixed-port|port|socks-port|redir-port|tproxy-port|external-controller|external-ui|secret|tun|allow-lan|bind-address|mode|log-level|ipv6|dns|sniffer|profile|geodata-mode|geo-auto-update|geox-url):/ { skip=1; next }
         skip && /^[^ \t#]/ { skip=0 }
         !skip { print }
     ' "$raw" > "$SC_CONFIG"
 
-    # append 我们的 override (top-level key 无序, 上面已 strip panel 的同名 key)
-    {
-        echo ""
-        echo "# === sc-station overrides (init.d) ==="
-        echo "mixed-port: $mixed_port"
-        echo "allow-lan: true"
-        echo "bind-address: '*'"
-        echo "mode: rule"
-        echo "log-level: info"
-        echo "external-controller: 0.0.0.0:$controller_port"
-        if [ "$mode" = "tun" ]; then
-            # 透明代理: tun + auto-route/auto-redirect 自动下 nftables 接管全 LAN
-            # 转发 (设备零配置), dns-hijack 把 LAN 的 53 劫持到 mihomo (用 panel
-            # 的 fake-ip dns 解析, 防 GFW 污染)。
-            echo "tun:"
-            echo "  enable: true"
-            echo "  stack: system"
-            echo "  auto-route: true"
-            echo "  auto-redirect: true"
-            echo "  auto-detect-interface: true"
-            echo "  dns-hijack:"
-            echo "    - any:53"
-            echo "    - tcp://any:53"
-        fi
-    } >> "$SC_CONFIG"
+    # append 我们的 TPROXY override (对齐 OpenClash + mihomo wiki 推荐)。
+    # heredoc 里 $mixed_port/$controller_port/$TPROXY_PORT/$DNS_PORT 会展开;
+    # mihomo config 本身不含 shell $, fake-ip-filter 的 * 不被 glob (heredoc 不展开)。
+    cat >> "$SC_CONFIG" <<EOF
+
+# === sc-station overrides (TPROXY, 对齐 OpenClash) ===
+mixed-port: $mixed_port
+tproxy-port: $TPROXY_PORT
+redir-port: 0
+port: 0
+socks-port: 0
+external-controller: 127.0.0.1:$controller_port
+allow-lan: true
+bind-address: '*'
+mode: rule
+log-level: warning
+# 显式禁用内置 TUN (本方案用 nft tproxy, 跟 OpenClash 一致)
+tun:
+  enable: false
+# geodata 用 .ipk ship 的 geoip.dat/geosite.dat, 不下载 (国内卡 + MMDB invalid)
+geodata-mode: true
+geo-auto-update: false
+# 嗅探: fake-ip 下用 TLS SNI / HTTP Host 还原真实域名做分流
+sniffer:
+  enable: true
+  sniff:
+    HTTP:
+      ports: [80, 8080-8880]
+      override-destination: true
+    TLS:
+      ports: [443, 8443]
+    QUIC:
+      ports: [443, 8443]
+  skip-domain:
+    - "Mijia Cloud"
+    - "+.push.apple.com"
+profile:
+  store-selected: true
+  store-fake-ip: true
+# === DNS (fake-ip 透明代理核心, 对齐 OpenClash) ===
+dns:
+  enable: true
+  listen: 127.0.0.1:$DNS_PORT
+  ipv6: false
+  enhanced-mode: fake-ip
+  fake-ip-range: 198.18.0.0/16
+  fake-ip-filter-mode: blacklist
+  fake-ip-filter:
+    - "*.lan"
+    - "*.local"
+    - "+.market.xiaomi.com"
+    - "+.msftncsi.com"
+    - "+.msftconnecttest.com"
+    - "time.*.com"
+    - "+.pool.ntp.org"
+    - "localhost.ptlogin2.qq.com"
+    - "+.stun.*"
+  default-nameserver:
+    - 223.5.5.5
+    - 119.29.29.29
+  proxy-server-nameserver:
+    - https://doh.pub/dns-query
+    - https://dns.alidns.com/dns-query
+  nameserver:
+    - https://doh.pub/dns-query
+    - https://dns.alidns.com/dns-query
+  nameserver-policy:
+    "geosite:cn,private":
+      - https://doh.pub/dns-query
+      - https://dns.alidns.com/dns-query
+    "geosite:geolocation-!cn":
+      - https://1.1.1.1/dns-query
+      - https://8.8.8.8/dns-query
+EOF
 
     chmod 600 "$SC_CONFIG"  # 含节点密码, 不让 LAN 用户随便 cat
     return 0
 }
 
+# ===== TPROXY 规则生命周期 (照搬 OpenClash/SSClash) =====
+
+# 幂等清理: 删 nft 表 (自建 table 一句删干净) + ip rule/route (while 循环防叠加)
+# + dnsmasq drop-in。start 前 / stop 时 / crash 重启都跑。
+cleanup_rules() {
+    nft delete table inet sc_station 2>/dev/null
+    ip rule del fwmark $FWMARK lookup $RT_TABLE pref $RT_PREF 2>/dev/null
+    while ip rule del pref $RT_PREF 2>/dev/null; do :; done
+    ip route flush table $RT_TABLE 2>/dev/null
+    ip -6 rule del fwmark $FWMARK lookup $RT_TABLE pref $RT_PREF 2>/dev/null
+    while ip -6 rule del pref $RT_PREF 2>/dev/null; do :; done
+    ip -6 route flush table $RT_TABLE 2>/dev/null
+}
+
+# 策略路由: 被打了 fwmark 的包查 table, 命中 local default → 投递本机 tproxy。
+setup_iproute() {
+    ip route add local default dev lo table $RT_TABLE 2>/dev/null
+    ip rule add fwmark $FWMARK lookup $RT_TABLE pref $RT_PREF 2>/dev/null
+    ip -6 route add local default dev lo table $RT_TABLE 2>/dev/null
+    ip -6 rule add fwmark $FWMARK lookup $RT_TABLE pref $RT_PREF 2>/dev/null
+}
+
+# dnsmasq 全量转发给 mihomo DNS + 关 rebind 保护 (fake-ip 198.18/16 是保留地址,
+# 默认会被 dnsmasq 当 DNS rebind 攻击丢弃 → 解析空)。
+setup_dnsmasq() {
+    mkdir -p /tmp/dnsmasq.d
+    cat > "$SC_DNSMASQ" <<EOF
+no-resolv
+server=127.0.0.1#$DNS_PORT
+cache-size=0
+EOF
+    if [ "$(uci -q get dhcp.@dnsmasq[0].rebind_protection)" != "0" ]; then
+        uci set dhcp.@dnsmasq[0].rebind_protection='0'
+        uci commit dhcp
+    fi
+    /etc/init.d/dnsmasq restart 2>/dev/null
+}
+
+restore_dnsmasq() {
+    rm -f "$SC_DNSMASQ"
+    /etc/init.d/dnsmasq restart 2>/dev/null
+}
+
 start_service() {
-    local enabled mixed_port controller_port mode
+    local enabled mixed_port controller_port
 
     enabled=$(uci_get enabled)
     [ "$enabled" = "1" ] || {
@@ -106,9 +197,8 @@ start_service() {
 
     mixed_port=$(uci_get mixed_port); [ -n "$mixed_port" ] || mixed_port=7890
     controller_port=$(uci_get controller_port); [ -n "$controller_port" ] || controller_port=9090
-    mode=$(uci_get mode); [ -n "$mode" ] || mode=sidecar
 
-    prepare_config "$mixed_port" "$controller_port" "$mode" || return 1
+    prepare_config "$mixed_port" "$controller_port" || return 1
 
     [ -x "$SC_BIN" ] || {
         echo "sc-station: $SC_BIN not found or not executable" >&2
@@ -116,23 +206,53 @@ start_service() {
         return 1
     }
 
+    # 清上次残留 (幂等, 防上次 crash 没清干净叠加规则)
+    cleanup_rules
+
     procd_open_instance
     procd_set_param command "$SC_BIN" -d "$SC_CONFIG_DIR"
     procd_set_param respawn ${respawn_threshold:-3600} ${respawn_timeout:-5} ${respawn_retry:-0}
     procd_set_param stdout 1
     procd_set_param stderr 1
-    procd_set_param file "$SC_CONFIG"
     procd_close_instance
 }
 
+# procd 钩子: mihomo instance 起来后调用 —— 这里装 TPROXY 规则。
+service_started() {
+    local controller_port i
+    controller_port=$(uci_get controller_port); [ -n "$controller_port" ] || controller_port=9090
+
+    # 等 mihomo RESTful controller ready (最多 ~15s) —— ready 才证明 tproxy/dns
+    # listener 都起来了。这时装规则才不会"规则装了但 mihomo 没接住" → LAN 全断。
+    i=0
+    while [ $i -lt 15 ]; do
+        if curl -s -o /dev/null "http://127.0.0.1:$controller_port" 2>/dev/null; then
+            break
+        fi
+        sleep 1
+        i=$((i + 1))
+    done
+
+    if [ $i -ge 15 ]; then
+        # controller 没就绪 → **不装规则** (装上抓不住 = LAN 全断), fail-open 直连。
+        echo "sc-station: mihomo controller 未就绪, 跳过 TPROXY 规则 (fail-open)" >&2
+        cleanup_rules
+        return 0
+    fi
+
+    nft -f "$SC_NFT" 2>/dev/null          # 装 nft TPROXY 表
+    setup_iproute                          # 装策略路由
+    setup_dnsmasq                          # 配 dnsmasq (最后做, DNS 永远最后开)
+}
+
 stop_service() {
-    # procd 自动 SIGTERM. 这里清 transient state — phase 2 加 iptables/nftables
-    # tproxy rule 撤销 (sidecar 模式没 rule 加, phase 1 no-op).
-    return 0
+    # 反序: 先恢复 dnsmasq (让 LAN 立刻能解析), 再清 nft + ip rule (幂等)。
+    restore_dnsmasq
+    cleanup_rules
+    # procd 随后自动 kill mihomo (USE_PROCD)。
 }
 
 reload_service() {
-    # UCI 改了重 fetch + restart. 不区分 reload/restart 简单粗暴.
     stop
     start
 }

@@ -1,0 +1,75 @@
+#!/usr/sbin/nft -f
+#
+# sc-station TPROXY 透明代理规则 —— 照搬 OpenClash / SSClash 的方式 (用户决策:
+# 完全对齐 OpenClash, 便于长期跟进社区)。
+#
+# **自建独立 `table inet sc_station`**, 不往 fw4 里塞 chain:
+#   - fw4 reload 冲不掉本表 (塞进 fw4 的话每次 /etc/init.d/firewall reload 都得
+#     hotplug 重装, OpenClash 就吃这个复杂度);
+#   - start/stop 只需 `nft delete table inet sc_station` 一句, 幂等清理极简。
+#
+# **只代理 LAN 转发流量** (prerouting hook), **不加 output 链**:
+#   - mihomo 连节点是路由器**本机 output 流量**, 不经 prerouting, 所以天然
+#     不会被 tproxy 抓回去 → **无环路**, 省掉 OpenClash 那套 skgid/skuid 防环路;
+#   - 代价: 路由器自身流量不走代理 (通常无所谓, 路由器不跑应用; 订阅走中间件
+#     直连, geodata 预装)。以后若要代理本机, 再加 output 链 + 专用 uid 防环路。
+#
+# 参数 (跟 sc-station.init / mihomo config 严格一致):
+#   tproxy-port = 7893    fwmark = table = 0x162
+#
+# 依赖内核模块: kmod-nft-tproxy (+ fw4 自带的 nat/socket)。
+
+table inet sc_station
+delete table inet sc_station
+
+table inet sc_station {
+
+    # ===== bypass 地址集 =====
+    # 保留 / 私网 / 链路本地 / 组播 / 广播 —— 命中即直连不进代理。
+    # ⚠️ **fake-ip 段 198.18.0.0/16 故意 NOT 在此** —— 它必须被 tproxy 抓走交给
+    #    mihomo 解析, 放进 bypass 会导致代理流量被当私网放行、网页全打不开。
+    set reserved_ip4 {
+        type ipv4_addr
+        flags interval
+        auto-merge
+        elements = {
+            0.0.0.0/8, 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8,
+            169.254.0.0/16, 172.16.0.0/12, 192.0.0.0/24, 192.0.2.0/24,
+            192.88.99.0/24, 192.168.0.0/16, 198.51.100.0/24,
+            203.0.113.0/24, 224.0.0.0/4, 233.252.0.0/24, 240.0.0.0/4,
+            255.255.255.255/32
+        }
+    }
+
+    set reserved_ip6 {
+        type ipv6_addr
+        flags interval
+        auto-merge
+        elements = {
+            ::/128, ::1/128, ::ffff:0:0/96, 64:ff9b:1::/48, 100::/64,
+            2001::/32, 2001:20::/28, 2001:db8::/32, fc00::/7,
+            fe80::/10, ff00::/8
+        }
+    }
+
+    # ===== LAN 转发流量: 打 mark + TPROXY 到 mihomo =====
+    # priority mangle (-150) 早于 fw4 的 dstnat, 在 NAT 前完成投递。
+    chain prerouting {
+        type filter hook prerouting priority mangle; policy accept;
+
+        # 去路由器自身的流量 (LuCI / SSH / DNS) 不代理
+        fib daddr type local accept
+
+        # 保留 / 私网 / 组播 bypass (注意 fake-ip 198.18/16 不在内)
+        ip  daddr @reserved_ip4 accept
+        ip6 daddr @reserved_ip6 accept
+
+        # TCP / UDP → TPROXY 投递到 mihomo 的 tproxy-port (同时打 mark 供策略路由)
+        meta l4proto tcp meta mark set 0x162 tproxy ip  to 127.0.0.1:7893 accept
+        meta l4proto udp meta mark set 0x162 tproxy ip  to 127.0.0.1:7893 accept
+
+        # IPv6 (LAN 下发 v6 且要代理 v6 才生效; 不代理 v6 可整段删)
+        meta l4proto tcp meta mark set 0x162 tproxy ip6 to [::1]:7893 accept
+        meta l4proto udp meta mark set 0x162 tproxy ip6 to [::1]:7893 accept
+    }
+}

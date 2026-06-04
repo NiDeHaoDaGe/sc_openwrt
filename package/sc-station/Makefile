@@ -50,16 +50,14 @@ define Package/$(PKG_NAME)
   #                       luci-base 不再含旧 CBI 渲染**。我们 login.lua /
   #                       overview.lua 用的就是旧 CBI, 不显式依赖它在纯新
   #                       LuCI 环境会找不到 luci.cbi / simpleform 模板。
-  #   kmod-tun         — TUN 透明代理 (mihomo tun.enable + auto-route 自动下
-  #                       nftables 规则接管全 LAN 转发, 设备零配置)
-  #   ip-full          — **auto-route 必须**: 它用 `ip rule`/`ip route` 配策略
-  #                       路由, busybox 的 ip 功能不全 (实测 nikki / OpenWrt-
-  #                       mihomo 等成熟透明代理项目都依赖 ip-full; 漏了 auto-route
-  #                       静默失败 → TUN 接口在但不接管流量)
-  #   kmod-nft-tproxy  — TPROXY 备选 (当前默认用 TUN, 不强依赖, 留着备用)
-  #   auto-redirect 用 fw4 自带的 nftables nat (redirect TCP), OpenWrt 23.05+
-  #   默认装 firewall4, 不用显式依赖。
-  DEPENDS:=+ca-bundle +curl +jq +luci-base +luci-compat +kmod-tun +ip-full
+  #   kmod-nft-tproxy  — **TPROXY 核心** (nft `tproxy` 把 TCP/UDP 投递到 mihomo)
+  #   kmod-nft-socket  — TPROXY socket 匹配 (agent 调研: OpenClash/nikki 都依赖)
+  #   ip-full          — 策略路由 `ip rule`/`ip route ... table` 配 fwmark 路由,
+  #                       busybox 的 ip 不支持 table/pref (TPROXY 必须)
+  #   (用户决策: 完全照搬 OpenClash 的 nft TPROXY, **不再用 mihomo 内置 TUN**,
+  #    所以去掉 kmod-tun。dnsmasq 是 OpenWrt 默认 LAN DNS、firewall4 默认装,
+  #    都不用显式依赖。)
+  DEPENDS:=+ca-bundle +curl +jq +luci-base +luci-compat +ip-full +kmod-nft-tproxy +kmod-nft-socket
   PKGARCH:=all
 endef
 
@@ -94,6 +92,15 @@ define Package/$(PKG_NAME)/install
 	# Shell API client lib (LuCI Lua 通过 io.popen 调它)
 	$(INSTALL_DIR) $(1)/usr/lib/sc-station
 	$(INSTALL_BIN) ./files/sc-api.sh $(1)/usr/lib/sc-station/sc-api.sh
+
+	# TPROXY nftables 规则 + geodata → mihomo working dir /etc/sc-station/
+	# (sc-station.init 的 SC_NFT / mihomo `-d` 目录)。geodata-mode: true 用 .dat,
+	# build-station.sh fetch 进 ./files/geodata/ (不让 mihomo 启动时下载 = 修
+	# "MMDB invalid, remove and download" 国内卡死)。
+	$(INSTALL_DIR) $(1)/etc/sc-station
+	$(INSTALL_DATA) ./files/tproxy.nft $(1)/etc/sc-station/tproxy.nft
+	$(INSTALL_DATA) ./files/geodata/geoip.dat $(1)/etc/sc-station/geoip.dat
+	$(INSTALL_DATA) ./files/geodata/geosite.dat $(1)/etc/sc-station/geosite.dat
 
 	# LuCI Lua: controller + CBI models
 	$(INSTALL_DIR) $(1)/usr/lib/lua/luci/controller
