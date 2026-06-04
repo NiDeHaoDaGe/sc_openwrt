@@ -105,7 +105,10 @@ VERSION="${VERSION:-5.1.0}"
 #   5.1.0-1 = 5.0.0-20 基础 + 三增强: LAN bypass 白名单 (nft set + DynamicList UI)
 #       + 节点延迟显示 (group/delay 测速, 选择器 option 显示 ms) + 路由器本机走代理
 #       开关 (route_self → nft output 链 + mihomo routing-mark 0x163 防环路)
-RELEASE="${RELEASE:-1}"
+#   5.1.0-2 = bypass DNS 修复 (bypass 设备 53 DNAT 到真实 DNS 223.5.5.5, 否则流量
+#       直连了但 DNS 还 fake-ip → 连假地址断网) + action_status pgrep -x→-f
+#       (busybox pgrep -x 拿 /usr/bin/sccore 全路径比, 匹配不上 "sccore" 误判已停止)
+RELEASE="${RELEASE:-2}"
 
 # mihomo binary 命名: GitHub MetaCubeX/mihomo release 用 arch tag.
 # build-linux.yml (sc_linux) v1.19.24 实测过, 我们用同款.

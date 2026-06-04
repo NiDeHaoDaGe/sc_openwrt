@@ -91,8 +91,11 @@ function action_status()
     -- respawn 间隙偶发抓不到, 而端口被 listen 证明 mihomo 真在跑; 真机实测
     -- pgrep 空但 9090 被占=误判)。pgrep 作兜底。
     local cport = uci:get("sc-station", "config", "controller_port") or "9090"
+    -- pgrep 用 **-f** (匹配完整命令行) 不用 -x —— busybox pgrep -x 拿
+    -- /usr/bin/sccore 全路径精确比, 匹配不上进程名 "sccore" 会误判"已停止"
+    -- (真机实测 ps 有 sccore 但 pgrep -x 空)。controller 端口连通才是主判据。
     local running = (sys.call("curl -s -o /dev/null --max-time 1 http://127.0.0.1:" .. cport .. " 2>/dev/null") == 0) or
-                    (sys.call("pgrep -x sccore >/dev/null 2>&1") == 0)
+                    (sys.call("pgrep -f /usr/bin/sccore >/dev/null 2>&1") == 0)
     luci.http.prepare_content("application/json")
     luci.http.write_json({
         running = running,

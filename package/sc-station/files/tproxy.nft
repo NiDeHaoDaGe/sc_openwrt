@@ -87,4 +87,16 @@ table inet sc_station {
         meta l4proto tcp meta mark set 0x162 tproxy ip6 to [::1]:7893 accept
         meta l4proto udp meta mark set 0x162 tproxy ip6 to [::1]:7893 accept
     }
+
+    # ===== bypass 设备的 DNS 走真实 DNS (绕过 fake-ip) =====
+    # **关键修复**: bypass 设备的流量直连了 (prerouting accept), 但它的 DNS 还是
+    # 发给路由器 dnsmasq → mihomo → 返回 fake-ip(198.18.x.x)。bypass 设备直连
+    # 假地址 198.18.x.x → 无处可路由 → **断网(连国内域名也断)**。所以把 bypass
+    # 设备的 53 端口 DNAT 到真实公共 DNS, 绕开 dnsmasq/mihomo 的 fake-ip。
+    # (空 set 时这两条不命中, 无影响。)
+    chain dns_bypass {
+        type nat hook prerouting priority dstnat; policy accept;
+        ip saddr @lan_bypass4 udp dport 53 dnat ip to 223.5.5.5:53
+        ip saddr @lan_bypass4 tcp dport 53 dnat ip to 223.5.5.5:53
+    }
 }
