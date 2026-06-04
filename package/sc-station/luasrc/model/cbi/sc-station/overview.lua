@@ -43,13 +43,8 @@ o = s:option(Flag, "enabled", "启用",
 o.rmempty = false
 o.default = "0"
 
--- 接管模式 — TUN 透明 (默认, 全 LAN 零配置自动走代理) / Sidecar (端口代理)。
-o = s:option(ListValue, "mode", "接管模式",
-    "TUN: 路由器透明接管全 LAN 流量, 设备无需任何设置 (推荐). " ..
-    "Sidecar: LAN 设备手动把代理设成 路由器IP:7890.")
-o:value("tun", "TUN (透明代理 · 推荐)")
-o:value("sidecar", "Sidecar (端口代理)")
-o.default = "tun"
+-- (接管模式已固定 **TPROXY 透明代理** — 照搬 OpenClash 自写 nft TPROXY +
+--  dnsmasq DNS 劫持, 不再给用户选 TUN/Sidecar; LAN 设备零配置自动走代理。)
 
 -- 节点订阅 — **不显示 URL** (含 token, 用户要"连接即用"不暴露完整链接,
 -- 防截图外泄)。只显示 已获取/未获取 + "刷新节点" 按钮 (实际刷新走 controller
@@ -74,24 +69,62 @@ o.cfgvalue = function(self, section)
 end
 o.rawhtml = true
 
--- 端口 (高级)
-o = s:option(Value, "mixed_port", "Mixed Port",
-    "LAN 设备手动设代理时填这个端口. 默认 7890.")
-o.datatype = "port"
-o.default = "7890"
+-- (端口已固定内部用 — mixed-port 7890 / tproxy-port 7893 / controller 9090,
+--  用户不需要改, 不再显示。)
 
-o = s:option(Value, "controller_port", "Controller Port",
-    "mihomo 控制 API 端口 (LuCI 内部用).")
-o.datatype = "port"
-o.default = "9090"
-
--- 当前节点 — phase 1 显示, phase 2 加切换.
-o = s:option(DummyValue, "_selected_node_display", "当前节点")
+-- 节点选择 — JS 从 mihomo /proxies (经 controller action 代理, 因为 9090 只
+-- listen 127.0.0.1, 浏览器在用户电脑上直连不到路由器本机) 拉节点列表, 下拉
+-- 选 + "切换"按钮 (PUT /proxies/<group> 切 selector)。
+o = s:option(DummyValue, "_node_picker", "选择节点")
 o.cfgvalue = function(self, section)
-    local val = uci:get("sc-station", "config", "selected_node") or ""
-    if val == "" then return "(未选择, 启动后用 mihomo 默认 group)" end
-    return val
+    local proxies_url = luci.dispatcher.build_url(
+        "admin", "services", "sc-station", "proxies")
+    local select_url = luci.dispatcher.build_url(
+        "admin", "services", "sc-station", "select_node")
+    return string.format([[
+<select id="sc_node" style="min-width:260px"><option>加载中…</option></select>
+<button onclick="scSelectNode()">切换</button>
+<span id="sc_node_msg" style="margin-left:8px;color:#888"></span>
+<script>
+var SC_GROUP = '';
+function scLoadNodes() {
+    fetch('%s').then(r=>r.json()).then(function(j){
+        var sel = document.getElementById('sc_node');
+        var proxies = (j && j.proxies) || {};
+        var group = null, gname = '';
+        // 找第一个 Selector 类型的 group 当主选择器 (订阅一般有"节点选择")
+        for (var k in proxies) {
+            if (proxies[k] && proxies[k].type === 'Selector') { group = proxies[k]; gname = k; break; }
+        }
+        if (!group) { sel.innerHTML = '<option>无可选节点 (先启动服务)</option>'; return; }
+        SC_GROUP = gname;
+        sel.innerHTML = '';
+        (group.all || []).forEach(function(n){
+            var op = document.createElement('option');
+            op.value = n; op.textContent = n;
+            if (n === group.now) op.selected = true;
+            sel.appendChild(op);
+        });
+    }).catch(function(){
+        document.getElementById('sc_node').innerHTML = '<option>需先启动服务</option>';
+    });
+}
+function scSelectNode() {
+    var node = document.getElementById('sc_node').value;
+    if (!SC_GROUP || !node) return;
+    var msg = document.getElementById('sc_node_msg');
+    msg.textContent = '切换中…';
+    fetch('%s', {method:'POST',
+        headers:{'Content-Type':'application/x-www-form-urlencoded'},
+        body:'token='+encodeURIComponent(L.env.token)+'&group='+encodeURIComponent(SC_GROUP)+'&node='+encodeURIComponent(node)})
+        .then(r=>r.json()).then(function(j){ msg.textContent = j.ok ? '✅ 已切到 '+node : '切换失败'; })
+        .catch(function(){ msg.textContent = '切换失败'; });
+}
+scLoadNodes();
+</script>
+]], proxies_url, select_url)
 end
+o.rawhtml = true
 
 -- 服务状态 + 操作按钮 — AJAX 拉 status.
 o = s:option(DummyValue, "_service_status", "服务状态")

@@ -95,7 +95,9 @@ VERSION="${VERSION:-5.0.0}"
 #       getSubscribe/client/subscribe 拿空 → 节点"未获取", 退出重登才好)
 #  17 = start_service 先 killall 残留 mihomo (手动跑测试/上次没退干净占端口 →
 #       新实例 controller 撞 9090 起不来 → service_started fail-open 跳过装规则)
-RELEASE="${RELEASE:-17}"
+#  18 = overview UI 简化 (去无效接管模式选项 + 端口) + 节点选择器 (JS 拉 mihomo
+#       /proxies 经 controller action_proxies 中转, 下拉切换 PUT /proxies/<group>)
+RELEASE="${RELEASE:-18}"
 
 # mihomo binary 命名: GitHub MetaCubeX/mihomo release 用 arch tag.
 # build-linux.yml (sc_linux) v1.19.24 实测过, 我们用同款.

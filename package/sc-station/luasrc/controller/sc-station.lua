@@ -50,6 +50,14 @@ function index()
         post(action_start), nil).leaf = true
     entry({"admin", "services", "sc-station", "stop"},
         post(action_stop), nil).leaf = true
+
+    -- 节点列表 (GET, 代理 mihomo /proxies 给 overview JS) + 切换节点 (POST,
+    -- PUT mihomo /proxies/<group>) —— mihomo controller 只 listen 127.0.0.1,
+    -- 浏览器直连不到, 经 LuCI 中转。
+    entry({"admin", "services", "sc-station", "proxies"},
+        call("action_proxies"), nil).leaf = true
+    entry({"admin", "services", "sc-station", "select_node"},
+        post(action_select_node), nil).leaf = true
 end
 
 -- 顶层动态 dispatch — 每次请求读 auth_token 再 redirect, 绕开 indexcache
@@ -159,6 +167,49 @@ function action_stop()
     uci:set("sc-station", "config", "enabled", "0")
     uci:commit("sc-station")
     os.execute("/etc/init.d/sc-station stop 2>/dev/null")
+    luci.http.prepare_content("application/json")
+    luci.http.write_json({ ok = true })
+end
+
+-- 代理 mihomo /proxies (GET) 给 overview 的节点选择器 JS —— mihomo controller
+-- 只 listen 127.0.0.1, 浏览器 (用户电脑) 直连不到路由器本机, 经 LuCI 中转。
+function action_proxies()
+    local uci = require("luci.model.uci").cursor()
+    local cport = uci:get("sc-station", "config", "controller_port") or "9090"
+    local handle = io.popen("curl -s --max-time 3 'http://127.0.0.1:" .. cport .. "/proxies' 2>/dev/null")
+    local body = handle:read("*a") or ""
+    handle:close()
+    luci.http.prepare_content("application/json")
+    luci.http.write((body ~= "" and body) or "{}")
+end
+
+-- 切换节点 (POST group/node) → PUT mihomo /proxies/<group> {name:<node>} +
+-- 存 UCI selected_node (冷启动 init 可据此切回)。
+function action_select_node()
+    local uci = require("luci.model.uci").cursor()
+    local cport = uci:get("sc-station", "config", "controller_port") or "9090"
+    local group = luci.http.formvalue("group") or ""
+    local node = luci.http.formvalue("node") or ""
+    if group == "" or node == "" then
+        luci.http.status(400, "missing group/node")
+        return
+    end
+    -- group 在 URL path → URL 编码 (节点组名含中文/空格); node 在 body JSON → 转义。
+    local function urlesc(s)
+        return (s:gsub("[^%w%-%._~]", function(c)
+            return string.format("%%%02X", string.byte(c))
+        end))
+    end
+    local function jesc(s)
+        return (s:gsub("\\", "\\\\"):gsub('"', '\\"'))
+    end
+    local cmd = string.format(
+        "curl -s -X PUT --max-time 3 'http://127.0.0.1:%s/proxies/%s' " ..
+        "-d '{\"name\":\"%s\"}' 2>/dev/null",
+        cport, urlesc(group), jesc(node))
+    os.execute(cmd)
+    uci:set("sc-station", "config", "selected_node", node)
+    uci:commit("sc-station")
     luci.http.prepare_content("application/json")
     luci.http.write_json({ ok = true })
 end
