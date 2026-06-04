@@ -13,9 +13,12 @@
 local uci = require("luci.model.uci").cursor()
 local m, s, o
 
-m = Map("sc-station", "SCloud VPN — 概览",
-    "管理 mihomo 服务、节点订阅、运行状态. " ..
-    "登录信息 / 订阅链接 通过下面的 操作按钮 管理 (不要手改 UCI).")
+-- 标题用 station 的 brand (build-station.sh 写进 UCI) —— **不要硬编码**
+-- "SCloud VPN", 否则 CucuCloud 等站点显示错牌子。
+local brand = uci:get("sc-station", "config", "brand") or "SCloud VPN"
+
+m = Map("sc-station", brand .. " — 概览",
+    "管理 mihomo 代理服务、节点、运行状态.")
 
 s = m:section(NamedSection, "config", "sc-station", "")
 s.anonymous = true
@@ -40,32 +43,30 @@ o = s:option(Flag, "enabled", "启用",
 o.rmempty = false
 o.default = "0"
 
--- 模式 — phase 1 只 sidecar, phase 2 加 tproxy.
+-- 接管模式 — TUN 透明 (默认, 全 LAN 零配置自动走代理) / Sidecar (端口代理)。
 o = s:option(ListValue, "mode", "接管模式",
-    "Sidecar: LAN 设备手动设代理 路由 IP:7890. " ..
-    "TProxy: 透明接管全 LAN (phase 2).")
+    "TUN: 路由器透明接管全 LAN 流量, 设备无需任何设置 (推荐). " ..
+    "Sidecar: LAN 设备手动把代理设成 路由器IP:7890.")
+o:value("tun", "TUN (透明代理 · 推荐)")
 o:value("sidecar", "Sidecar (端口代理)")
-o.default = "sidecar"
+o.default = "tun"
 
--- 当前订阅 — 显示, 实际刷新走 controller.
-o = s:option(DummyValue, "_subscription", "订阅链接")
+-- 节点订阅 — **不显示 URL** (含 token, 用户要"连接即用"不暴露完整链接,
+-- 防截图外泄)。只显示 已获取/未获取 + "刷新节点" 按钮 (实际刷新走 controller
+-- getSubscribe 重拉)。
+o = s:option(DummyValue, "_subscription", "节点订阅")
 o.cfgvalue = function(self, section)
     local sub = uci:get("sc-station", "config", "subscription_url") or ""
-    if sub == "" then return "(未登录或获取失败)" end
-    -- 截短显示, 不暴露完整 token 在 URL 里.
-    local short = sub:sub(1, 60)
-    if #sub > 60 then short = short .. "..." end
     local refresh_url = luci.dispatcher.build_url(
         "admin", "services", "sc-station", "refresh_subscribe")
+    local status_txt = (sub ~= "") and "✅ 已获取" or "⚠️ 未获取 (重新登录)"
     -- CSRF token 用前端 **L.env.token** (新旧 LuCI 都有的全局 JS 变量)。
-    -- **不要**用 luci.dispatcher.context.urltoken.stok —— 那是旧 Lua LuCI 的
-    -- API, 新版 ucode LuCI 下 context.urltoken 是 nil, 一索引 .stok 就把整个
-    -- overview 页炸掉 (Runtime error)。POST 带 token form 字段 (LuCI dispatcher
-    -- 校验的就是这个字段), 不用 X-CSRF-Token header。
-    return '<code>' .. short .. '</code>' ..
+    -- **不要** luci.dispatcher.context.urltoken.stok (新版 ucode LuCI 下是 nil,
+    -- 索引即崩页)。POST 带 token form 字段。
+    return status_txt ..
         ' <button onclick="fetch(\'' .. refresh_url ..
         '\',{method:\'POST\',headers:{\'Content-Type\':\'application/x-www-form-urlencoded\'},' ..
-        'body:\'token=\'+encodeURIComponent(L.env.token)}).then(()=>location.reload())">刷新</button>'
+        'body:\'token=\'+encodeURIComponent(L.env.token)}).then(()=>location.reload())">刷新节点</button>'
 end
 o.rawhtml = true
 

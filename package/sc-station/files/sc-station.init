@@ -19,7 +19,8 @@ USE_PROCD=1
 
 SC_BIN=/usr/bin/sccore        # phase 1 stub naming. phase 3 build-station.sh 改 brand-specific
 SC_CONFIG_DIR=/etc/sc-station
-SC_CONFIG=$SC_CONFIG_DIR/config.yaml
+SC_CONFIG=$SC_CONFIG_DIR/config.yaml          # patch 后给 mihomo 读的
+SC_SUBSCRIBE=$SC_CONFIG_DIR/subscribe.yaml    # LuCI 登录/刷新时拉好的原始节点 YAML (缓存)
 SC_LOG_DIR=/tmp/log/sc-station
 SC_LOG=$SC_LOG_DIR/mihomo.log
 
@@ -27,52 +28,66 @@ uci_get() {
     uci -q get "sc-station.config.$1" 2>/dev/null
 }
 
-# Fetch 订阅 + patch YAML 写到 SC_CONFIG. 返回非 0 让 caller 处理.
+# 从本地 subscribe.yaml (LuCI 登录/刷新时拉好的) patch 出 mihomo config.yaml.
+# **不再 curl 订阅** —— subscribe_url 5 分钟过期 + 明文被挡 403, 改成登录时就
+# 拉好 YAML 存本地 (跟 Win10 缓存逻辑一致, 见 sc-api.sh sc_api_fetch_to_file),
+# 这里只 patch: prepend 我们要的 controller/port/log, TUN 模式再注入 tun/dns。
+# mihomo 取第一个同名 key, 我们的覆盖 panel YAML 的。
 prepare_config() {
-    local sub_url="$1"
-    local mixed_port="$2"
-    local controller_port="$3"
+    local mixed_port="$1"
+    local controller_port="$2"
+    local mode="$3"
+    local raw="$SC_SUBSCRIBE"
 
     mkdir -p "$SC_CONFIG_DIR" "$SC_LOG_DIR"
 
-    # 拉订阅. mihomo client/subscribe endpoint 返回 mihomo-flavored YAML
-    # (panel-side 已经 render 好 proxy / proxy-groups / rules). 用 mihomo
-    # subscribe 路径 (UA 'mihomo' 让 panel 选 mihomo format).
-    local tmp="$SC_CONFIG.tmp"
-    curl -fsSL --max-time 20 \
-        -A "mihomo/sc-station OpenWRT" \
-        -o "$tmp" "$sub_url" || {
-        echo "sc-station: failed to fetch subscription from $sub_url" >&2
+    [ -s "$raw" ] || {
+        echo "sc-station: 节点配置 $raw 不存在, 先在 LuCI 登录拉节点" >&2
         return 1
     }
 
-    [ -s "$tmp" ] || {
-        echo "sc-station: empty subscription response" >&2
-        rm -f "$tmp"
-        return 1
-    }
-
-    # Patch YAML: 强制我们要的 mixed-port / external-controller / 关
-    # external-ui (路由器不需要内嵌 dashboard, LuCI 就是 UI). 通过
-    # sed 在文件头部 prepend, 跟 panel 已有的 keys 重复时 mihomo 取
-    # 第一个 (我们的). 不优雅但比写完整 YAML 解析器轻得多.
     {
         echo "# === sc-station overrides (init.d) ==="
         echo "mixed-port: $mixed_port"
         echo "external-controller: 0.0.0.0:$controller_port"
-        echo "# external-ui: disabled (LuCI 是 UI)"
         echo "log-level: info"
+        if [ "$mode" = "tun" ]; then
+            # 透明代理: mihomo 建 tun 接口 + auto-route/auto-redirect 自动下
+            # nftables 规则接管全 LAN 转发流量 (LAN 设备零配置, 不用手设 IP:7890)。
+            # DNS fake-ip + hijack 防 GFW 污染 (跟桌面端 feedback_gfw_needs_setdns
+            # 一套逻辑)。
+            echo "tun:"
+            echo "  enable: true"
+            echo "  stack: system"
+            echo "  auto-route: true"
+            echo "  auto-redirect: true"
+            echo "  auto-detect-interface: true"
+            echo "  dns-hijack:"
+            echo "    - any:53"
+            echo "    - tcp://any:53"
+            echo "dns:"
+            echo "  enable: true"
+            echo "  listen: 0.0.0.0:1053"
+            echo "  ipv6: false"
+            echo "  enhanced-mode: fake-ip"
+            echo "  fake-ip-range: 198.18.0.1/16"
+            echo "  fake-ip-filter:"
+            echo "    - '*.lan'"
+            echo "    - '*.local'"
+            echo "  nameserver:"
+            echo "    - 223.5.5.5"
+            echo "    - 119.29.29.29"
+        fi
         echo "# === panel YAML below ==="
-        cat "$tmp"
+        cat "$raw"
     } > "$SC_CONFIG"
 
-    rm -f "$tmp"
     chmod 600 "$SC_CONFIG"  # 含节点密码, 不让 LAN 用户随便 cat
     return 0
 }
 
 start_service() {
-    local enabled sub_url mixed_port controller_port
+    local enabled mixed_port controller_port mode
 
     enabled=$(uci_get enabled)
     [ "$enabled" = "1" ] || {
@@ -80,16 +95,16 @@ start_service() {
         return 0
     }
 
-    sub_url=$(uci_get subscription_url)
-    [ -n "$sub_url" ] || {
-        echo "sc-station: subscription_url empty, login via LuCI first" >&2
+    [ -s "$SC_SUBSCRIBE" ] || {
+        echo "sc-station: 没有节点配置 ($SC_SUBSCRIBE), 先在 LuCI 登录" >&2
         return 1
     }
 
     mixed_port=$(uci_get mixed_port); [ -n "$mixed_port" ] || mixed_port=7890
     controller_port=$(uci_get controller_port); [ -n "$controller_port" ] || controller_port=9090
+    mode=$(uci_get mode); [ -n "$mode" ] || mode=sidecar
 
-    prepare_config "$sub_url" "$mixed_port" "$controller_port" || return 1
+    prepare_config "$mixed_port" "$controller_port" "$mode" || return 1
 
     [ -x "$SC_BIN" ] || {
         echo "sc-station: $SC_BIN not found or not executable" >&2

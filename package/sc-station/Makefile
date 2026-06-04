@@ -50,9 +50,10 @@ define Package/$(PKG_NAME)
   #                       luci-base 不再含旧 CBI 渲染**。我们 login.lua /
   #                       overview.lua 用的就是旧 CBI, 不显式依赖它在纯新
   #                       LuCI 环境会找不到 luci.cbi / simpleform 模板。
-  #   kmod-nft-tproxy  — phase 2 透明代理需要 (nftables tproxy)
-  #                       phase 0 stub 不严格要这个, 留到 phase 2 加
-  DEPENDS:=+ca-bundle +curl +jq +luci-base +luci-compat
+  #   kmod-tun         — TUN 透明代理 (mihomo tun.enable + auto-route 自动下
+  #                       nftables 规则接管全 LAN 转发, 设备零配置)
+  #   kmod-nft-tproxy  — TPROXY 备选 (当前默认用 TUN, 不强依赖, 留着备用)
+  DEPENDS:=+ca-bundle +curl +jq +luci-base +luci-compat +kmod-tun
   PKGARCH:=all
 endef
 

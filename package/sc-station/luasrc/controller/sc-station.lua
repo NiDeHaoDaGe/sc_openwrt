@@ -98,37 +98,50 @@ function action_refresh_subscribe()
         luci.http.status(401, "Not logged in")
         return
     end
-    -- 调 sc-api.sh getSubscribe, 写 UCI。先 OSS 发现 + probe 选活端点 (跟 login
-    -- 一致, OSS → api → panel), $(resolve) 输出喂给 set_panel。
+    -- 重拉 mihomo YAML 存本地 (fetch_to_file: getSubscribe 拿稳定 token →
+    -- client/subscribe?flag=meta + UA clash.meta + 写 subscribe.yaml)。**不再
+    -- 存 5 分钟过期的 subscribe_url**。先 OSS 发现 + probe 选活端点 (跟 login 一致)。
     local cmd = string.format(
         ". /usr/lib/sc-station/sc-api.sh && " ..
         "sc_api_set_panel \"$(sc_api_resolve_panel '%s' '%s' '%s')\" && " ..
-        "sc_api_get_subscribe '%s' 2>/dev/null",
+        "sc_api_fetch_to_file '%s' /etc/sc-station/subscribe.yaml 2>/dev/null",
         oss_urls:gsub("'", "'\\''"), api_endpoints:gsub("'", "'\\''"),
         panel_endpoints:gsub("'", "'\\''"), token:gsub("'", "'\\''"))
     local handle = io.popen(cmd)
-    local sub_url = handle:read("*a")
+    local sub_token = handle:read("*a")
     handle:close()
-    sub_url = (sub_url or ""):gsub("%s+$", "")
-    if sub_url == "" then
+    sub_token = (sub_token or ""):gsub("%s+$", "")
+    if sub_token == "" then
         luci.http.status(502, "Failed to refresh subscription")
         return
     end
-    uci:set("sc-station", "config", "subscription_url", sub_url)
+    uci:set("sc-station", "config", "subscribe_token", sub_token)
     uci:commit("sc-station")
-    -- 重启 mihomo 让新订阅生效.
+    -- 重启 mihomo 让新节点生效.
     os.execute("/etc/init.d/sc-station restart 2>/dev/null &")
     luci.http.prepare_content("application/json")
-    luci.http.write_json({ ok = true, subscription_url = sub_url })
+    luci.http.write_json({ ok = true })
 end
 
 function action_start()
-    os.execute("/etc/init.d/sc-station start 2>/dev/null &")
+    -- 点"启动" = 确保 enabled=1 + enable + restart。start_service 会检查 UCI
+    -- enabled=1 —— 用户在概览勾了"启用"但没点"保存并应用"时 UCI enabled 还是
+    -- 0, init 脚本看 enabled=0 直接 return → 表现为"点启动没反应"。这里先写上,
+    -- 让"启动"按钮永远能真启动 (不依赖用户记得保存)。
+    local uci = require("luci.model.uci").cursor()
+    uci:set("sc-station", "config", "enabled", "1")
+    uci:commit("sc-station")
+    os.execute("/etc/init.d/sc-station enable 2>/dev/null")
+    os.execute("/etc/init.d/sc-station restart 2>/dev/null &")
     luci.http.prepare_content("application/json")
     luci.http.write_json({ ok = true })
 end
 
 function action_stop()
+    -- 点"停止" = enabled=0 + stop。否则下次 boot / reload 又自启。
+    local uci = require("luci.model.uci").cursor()
+    uci:set("sc-station", "config", "enabled", "0")
+    uci:commit("sc-station")
     os.execute("/etc/init.d/sc-station stop 2>/dev/null")
     luci.http.prepare_content("application/json")
     luci.http.write_json({ ok = true })

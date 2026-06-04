@@ -67,7 +67,11 @@ VERSION="${VERSION:-5.0.0}"
 #       apiEndpoints[0]) + 修 login.lua cmd_sub panel nil 崩
 #   7 = controller 顶层改动态 dispatch (action_main 每次读 auth_token redirect),
 #       修 indexcache 缓存导致"登录成功也跳回登录页"
-RELEASE="${RELEASE:-7}"
+#   8 = mihomo amd64→amd64-compatible (修 x86_64 v3 微架构"can only run on v3"崩)
+#       + 订阅逻辑重写 (取稳定 subscribe token 不取 5 分钟过期 url, clash.meta UA
+#       拉 YAML 存本地缓存, 启动读本地不再拉网络 → 修 403) + TUN 透明代理默认
+#       (auto-route 接管全 LAN 零配置) + 点启动自动 enabled=1 + brand 标题 + 隐藏订阅 URL
+RELEASE="${RELEASE:-8}"
 
 # mihomo binary 命名: GitHub MetaCubeX/mihomo release 用 arch tag.
 # build-linux.yml (sc_linux) v1.19.24 实测过, 我们用同款.
@@ -76,7 +80,11 @@ MIHOMO_VERSION="${MIHOMO_VERSION:-v1.19.24}"
 # Arch 映射 — OpenWRT 给 mihomo 的 arch label 不同, 需要 mapping table.
 # OpenWRT arch (build-station.sh 输入) → mihomo asset arch (download URL).
 case "$ARCH" in
-    x86_64)              MIHOMO_ARCH=amd64 ;;
+    # **amd64-compatible 不是 amd64**: MetaCubeX 的 mihomo-linux-amd64 是
+    # GOAMD64=v3 (要 AVX2 等新指令集), 软路由/老 CPU/VM 不支持 → 一跑就报
+    # "can only be run on AMD64 processors with v3 microarchitecture"。
+    # compatible = v1 baseline, 所有 x86_64 都能跑 (跟 Win7 同款决策)。
+    x86_64)              MIHOMO_ARCH=amd64-compatible ;;
     aarch64_*)           MIHOMO_ARCH=arm64 ;;
     arm_cortex-a9_neon|arm_cortex-a15_neon-vfpv4)
                          MIHOMO_ARCH=armv7 ;;

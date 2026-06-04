@@ -192,15 +192,63 @@ sc_api_get_subscribe() {
         return 1
     }
 
-    # Response: { "data": { "subscribe_url": "https://.../api/v1/client/subscribe?token=..." } }
+    # Response: { "data": { "token": "<subscribe_token>", "subscribe_url": "..." } }
+    # **取 .data.token** (稳定的订阅 token), **不是 .data.subscribe_url** ——
+    # subscribe_url 是 5 分钟过期的签名直链 (指向 cu.d 加密中间件域名), 明文
+    # curl 它 403。跟 Win10 一致 (subscription.dart 取 info['token'] 不取 url)。
     local sub
-    sub=$(printf '%s' "$resp" | jq -r '.data.subscribe_url // empty')
+    sub=$(printf '%s' "$resp" | jq -r '.data.token // empty')
     [ -n "$sub" ] || {
-        echo "sc-api: subscribe_url not in response" >&2
+        echo "sc-api: subscribe token not in response" >&2
         return 1
     }
 
     printf '%s' "$sub"
+}
+
+# 用 subscribe token 拉 mihomo YAML 写到文件。**核心修复** (对齐 Win10
+# subscription.dart): 用 /api/v1/client/subscribe?token=<>&flag=meta + UA
+# **clash.meta** —— Xboard subscribe controller 按 UA 切输出格式: `clash.meta`
+# → 含 anytls/hysteria2 的 mihomo YAML; 普通 UA → 阉割版甚至 403 (sc-station
+# 之前用 'mihomo/sc-station OpenWRT' 就吃了 403)。明文中间件不像加密中间件
+# 那样自动注入 flag=meta, 这里显式带上。不要 -f (Xboard 反扫描 404), 看 body
+# 是不是 mihomo YAML (含 proxies:)。
+#   $1 = subscribe token   $2 = 输出文件路径 (写原始 YAML)
+sc_api_fetch_yaml() {
+    local sub_token="$1"
+    local out_file="$2"
+    [ -n "$sub_token" ] || { echo "sc-api: fetch_yaml needs subscribe token" >&2; return 2; }
+    [ -n "$out_file" ] || { echo "sc-api: fetch_yaml needs output path" >&2; return 2; }
+    [ -n "$SC_API_PANEL" ] || { echo "sc-api: panel URL not set" >&2; return 2; }
+
+    local yaml
+    yaml=$(curl -sS --max-time 25 -A "clash.meta" \
+        "${SC_API_PANEL}/api/v1/client/subscribe?token=${sub_token}&flag=meta" 2>/dev/null)
+    case "$yaml" in
+        *proxies:*)
+            mkdir -p "$(dirname "$out_file")"
+            printf '%s' "$yaml" > "$out_file"
+            chmod 600 "$out_file"  # 含节点 IP/密码, 不让 LAN 用户随便 cat
+            return 0
+            ;;
+        *)
+            echo "sc-api: subscribe YAML invalid (body has no proxies:)" >&2
+            return 1
+            ;;
+    esac
+}
+
+# 一站式: getSubscribe 拿 token → fetch YAML 写本地。login / refresh 都用它,
+# 把节点配置缓存到本地 (跟 Win10 一样), 之后启动 mihomo 读本地不再拉网络。
+# stdout: subscribe token (caller 存 UCI 供 refresh 复用); 失败 stderr + 非 0。
+#   $1 = auth token (Authorization)   $2 = 输出 YAML 文件路径
+sc_api_fetch_to_file() {
+    local auth_token="$1"
+    local out_file="$2"
+    local sub_token
+    sub_token=$(sc_api_get_subscribe "$auth_token") || return 1
+    sc_api_fetch_yaml "$sub_token" "$out_file" || return 1
+    printf '%s' "$sub_token"
 }
 
 # Get user info (用户名 / 套餐 / 到期 / 流量) — overview 页显示用.

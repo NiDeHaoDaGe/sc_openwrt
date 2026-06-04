@@ -93,26 +93,29 @@ function m.handle(self, state, data)
 
     local token = result
 
-    -- 立即拉 subscribe URL. 重新 resolve (跟 cmd_login 一致) —— 不能用单独
-    -- 的 panel 变量 (3 参数改版后已删, 用它会 `nil:gsub` 当场崩)。
-    local cmd_sub = string.format(
+    -- 立即拉 mihomo YAML 存本地 (跟 Win10 一致, **不存 5 分钟过期的
+    -- subscribe_url**)。sc_api_fetch_to_file: getSubscribe 拿稳定 subscribe
+    -- token → client/subscribe?flag=meta (UA clash.meta) 拉 YAML 写
+    -- /etc/sc-station/subscribe.yaml, 输出 subscribe token 存 UCI 供刷新复用。
+    -- 重新 resolve (io.popen 是新进程, 上面的 set_panel 不持久)。
+    local cmd_fetch = string.format(
         ". /usr/lib/sc-station/sc-api.sh && " ..
         "sc_api_set_panel \"$(sc_api_resolve_panel %s %s %s)\" && " ..
-        "sc_api_get_subscribe %s 2>&1",
+        "sc_api_fetch_to_file %s /etc/sc-station/subscribe.yaml 2>&1",
         shell_escape(oss_urls), shell_escape(api_endpoints),
         shell_escape(panel_endpoints), shell_escape(token))
-    local h2 = io.popen(cmd_sub)
-    local sub_url = h2:read("*a") or ""
+    local h2 = io.popen(cmd_fetch)
+    local sub_token = h2:read("*a") or ""
     h2:close()
-    sub_url = sub_url:gsub("%s+$", "")
+    sub_token = sub_token:gsub("%s+$", "")
 
-    if sub_url == "" or sub_url:find("sc%-api:") then
-        m.message = "登录成功但获取订阅链接失败: " .. sub_url
+    if sub_token == "" or sub_token:find("sc%-api:") then
+        m.message = "登录成功但获取节点失败: " .. sub_token
         return
     end
 
     uci:set("sc-station", "config", "auth_token", token)
-    uci:set("sc-station", "config", "subscription_url", sub_url)
+    uci:set("sc-station", "config", "subscribe_token", sub_token)
     uci:set("sc-station", "config", "user_email", em)
     uci:commit("sc-station")
 
