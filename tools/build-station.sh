@@ -73,7 +73,10 @@ VERSION="${VERSION:-5.0.0}"
 #       (auto-route 接管全 LAN 零配置) + 点启动自动 enabled=1 + brand 标题 + 隐藏订阅 URL
 #   9 = Makefile +ip-full (auto-route 用 ip rule/route 配策略路由, busybox ip
 #       功能不全会静默失败 = TUN 接口在但不接管流量; 调研 OpenClash/nikki 发现)
-RELEASE="${RELEASE:-9}"
+#  10 = 登录失败也进概览页(手动刷新, 不卡登录页) + overview"已获取"判断改看
+#       subscribe.yaml 文件(不看废弃 subscription_url) + logout 改 call 接受
+#       GET(修点退出跳 405)
+RELEASE="${RELEASE:-10}"
 
 # mihomo binary 命名: GitHub MetaCubeX/mihomo release 用 arch tag.
 # build-linux.yml (sc_linux) v1.19.24 实测过, 我们用同款.

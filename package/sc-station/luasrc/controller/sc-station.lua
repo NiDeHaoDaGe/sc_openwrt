@@ -30,9 +30,11 @@ function index()
     entry({"admin", "services", "sc-station", "overview"},
         cbi("sc-station/overview"), nil)
 
-    -- Logout action — 清 token + 回登录页. POST only 防 CSRF 误触.
+    -- Logout action — 清 token + 回登录页。**用 call (接受 GET)** —— overview 的
+    -- "退出登录"是 <a href> 链接 (GET), 用 post() 会 405 Method Not Allowed
+    -- (用户实测点退出跳 405)。登出 CSRF 风险低 (最多被诱导登出, 重新登录即可)。
     entry({"admin", "services", "sc-station", "logout"},
-        post(do_logout), nil).leaf = true
+        call("do_logout"), nil).leaf = true
 
     -- 状态 JSON endpoint — overview 页 AJAX 拉 mihomo 当前状态 (run/stop +
     -- 已选节点). 单独 endpoint 是因为 CBI 渲染时不方便实时拉 mihomo.

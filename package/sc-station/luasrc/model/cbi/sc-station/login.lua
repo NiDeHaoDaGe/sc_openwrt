@@ -109,18 +109,17 @@ function m.handle(self, state, data)
     h2:close()
     sub_token = sub_token:gsub("%s+$", "")
 
-    if sub_token == "" or sub_token:find("sc%-api:") then
-        m.message = "登录成功但获取节点失败: " .. sub_token
-        return
-    end
-
+    -- 登录成功了 → **无论拉节点成不成功都存 auth_token + 进 overview** ——
+    -- 拉节点失败 (端点偶发 / token) 不该卡在登录页报错, 让用户进概览页手动点
+    -- "刷新节点"重试 (用户建议)。
     uci:set("sc-station", "config", "auth_token", token)
-    uci:set("sc-station", "config", "subscribe_token", sub_token)
     uci:set("sc-station", "config", "user_email", em)
+    if sub_token ~= "" and not sub_token:find("sc%-api:") then
+        uci:set("sc-station", "config", "subscribe_token", sub_token)
+    end
     uci:commit("sc-station")
 
-    -- redirect 直接到 overview entry (固定注册的子路由, auth_token 已 commit)。
-    -- 不 redirect 回顶层 —— 顶层 action_main 会再读 token 多跳一次, 直接到位。
+    -- redirect 到 overview (固定注册的子路由, auth_token 已 commit)。
     luci.http.redirect(luci.dispatcher.build_url(
         "admin", "services", "sc-station", "overview"))
 end

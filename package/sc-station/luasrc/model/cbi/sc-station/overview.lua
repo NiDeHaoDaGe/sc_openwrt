@@ -56,10 +56,14 @@ o.default = "tun"
 -- getSubscribe 重拉)。
 o = s:option(DummyValue, "_subscription", "节点订阅")
 o.cfgvalue = function(self, section)
-    local sub = uci:get("sc-station", "config", "subscription_url") or ""
+    -- 判断本地 subscribe.yaml 拉好没 (节点缓存), **不看废弃的 subscription_url**
+    -- (改订阅逻辑后只存 subscribe_token + 本地 YAML 文件, 不再存 url)。
+    local f = io.open("/etc/sc-station/subscribe.yaml", "r")
+    local has_nodes = (f ~= nil)
+    if f then f:close() end
     local refresh_url = luci.dispatcher.build_url(
         "admin", "services", "sc-station", "refresh_subscribe")
-    local status_txt = (sub ~= "") and "✅ 已获取" or "⚠️ 未获取 (重新登录)"
+    local status_txt = has_nodes and "✅ 已获取" or "⚠️ 未获取 (点刷新节点)"
     -- CSRF token 用前端 **L.env.token** (新旧 LuCI 都有的全局 JS 变量)。
     -- **不要** luci.dispatcher.context.urltoken.stok (新版 ucode LuCI 下是 nil,
     -- 索引即崩页)。POST 带 token form 字段。
