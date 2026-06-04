@@ -97,7 +97,9 @@ VERSION="${VERSION:-5.0.0}"
 #       新实例 controller 撞 9090 起不来 → service_started fail-open 跳过装规则)
 #  18 = overview UI 简化 (去无效接管模式选项 + 端口) + 节点选择器 (JS 拉 mihomo
 #       /proxies 经 controller action_proxies 中转, 下拉切换 PUT /proxies/<group>)
-RELEASE="${RELEASE:-18}"
+#  19 = 刷新节点先停 mihomo 恢复 DNS 再拉 (mihomo 跑着时 dnsmasq 把中间件域名也
+#       fake-ip 劫持 → 本机 curl 拉不到 = 刷新失败), 拉完重启
+RELEASE="${RELEASE:-19}"
 
 # mihomo binary 命名: GitHub MetaCubeX/mihomo release 用 arch tag.
 # build-linux.yml (sc_linux) v1.19.24 实测过, 我们用同款.

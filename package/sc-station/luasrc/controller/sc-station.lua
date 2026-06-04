@@ -131,18 +131,22 @@ function action_refresh_subscribe()
             oss_urls:gsub("'", "'\\''"), api_endpoints:gsub("'", "'\\''"),
             panel_endpoints:gsub("'", "'\\''"), token:gsub("'", "'\\''"))
     end
+    -- **先停 mihomo (恢复 dnsmasq DNS)** —— mihomo 跑着时中间件域名被 fake-ip
+    -- 劫持, 本机 curl 拉不到节点 (登录时 mihomo 没起所以正常; 刷新得先停)。
+    -- stop 同步等 stop_service 完成 (含 restore_dnsmasq), 返回时 DNS 已恢复。
+    os.execute("/etc/init.d/sc-station stop 2>/dev/null")
     local handle = io.popen(cmd)
     local sub_token = handle:read("*a")
     handle:close()
     sub_token = (sub_token or ""):gsub("%s+$", "")
+    -- 不论拉到没拉到都重新启动回去 (别让刷新动作把服务停了)
+    os.execute("/etc/init.d/sc-station start 2>/dev/null &")
     if sub_token == "" then
         luci.http.status(502, "Failed to refresh subscription")
         return
     end
     uci:set("sc-station", "config", "subscribe_token", sub_token)
     uci:commit("sc-station")
-    -- 重启 mihomo 让新节点生效.
-    os.execute("/etc/init.d/sc-station restart 2>/dev/null &")
     luci.http.prepare_content("application/json")
     luci.http.write_json({ ok = true })
 end
