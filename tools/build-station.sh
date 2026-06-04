@@ -53,7 +53,7 @@ OSS_URLS="$(jq -er '.ossUrls | join(",")' "$JSON" 2>/dev/null || echo '')"
 API_ENDPOINTS="$(jq -er '.apiEndpoints | join(",")' "$JSON" 2>/dev/null || echo '')"
 PANEL_ENDPOINTS_CSV="$(jq -er '.panelEndpoints | join(",")' "$JSON" 2>/dev/null || echo '')"
 # phase 1 — global version. phase 3 改读 root VERSION file 或 git tag.
-VERSION="${VERSION:-5.0.0}"
+VERSION="${VERSION:-5.1.0}"
 # RELEASE 每次改完重 build 都 +1, 不然 opkg 看同版本号 (VERSION 还是 5.0.0)
 # 会拒绝覆盖 ("已是最新"), 用户得 --force-reinstall。bump 后 opkg / LuCI 软件页
 # 正常识别升级。
@@ -101,7 +101,11 @@ VERSION="${VERSION:-5.0.0}"
 #       fake-ip 劫持 → 本机 curl 拉不到 = 刷新失败), 拉完重启
 #  20 = 节点选择冷启动恢复 (init service_started 读 UCI selected_node, 找 Selector
 #       group PUT 切回, 否则 mihomo/路由器重启回默认节点)
-RELEASE="${RELEASE:-20}"
+# === VERSION 5.0.0 → 5.1.0, RELEASE 重置 1 ===
+#   5.1.0-1 = 5.0.0-20 基础 + 三增强: LAN bypass 白名单 (nft set + DynamicList UI)
+#       + 节点延迟显示 (group/delay 测速, 选择器 option 显示 ms) + 路由器本机走代理
+#       开关 (route_self → nft output 链 + mihomo routing-mark 0x163 防环路)
+RELEASE="${RELEASE:-1}"
 
 # mihomo binary 命名: GitHub MetaCubeX/mihomo release 用 arch tag.
 # build-linux.yml (sc_linux) v1.19.24 实测过, 我们用同款.

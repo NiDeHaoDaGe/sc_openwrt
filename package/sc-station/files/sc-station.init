@@ -134,6 +134,12 @@ dns:
       - https://8.8.8.8/dns-query
 EOF
 
+    # route_self 开时加 routing-mark — mihomo 出站流量打 0x163 mark, output 链
+    # 放行它防环路 (本机科学上网时: 本机其他流量走 tproxy, mihomo 自己连节点直连)。
+    if [ "$(uci_get route_self)" = "1" ]; then
+        echo "routing-mark: 0x163" >> "$SC_CONFIG"
+    fi
+
     chmod 600 "$SC_CONFIG"  # 含节点密码, 不让 LAN 用户随便 cat
     return 0
 }
@@ -158,6 +164,32 @@ setup_iproute() {
     ip rule add fwmark $FWMARK lookup $RT_TABLE pref $RT_PREF 2>/dev/null
     ip -6 route add local default dev lo table $RT_TABLE 2>/dev/null
     ip -6 rule add fwmark $FWMARK lookup $RT_TABLE pref $RT_PREF 2>/dev/null
+}
+
+# LAN bypass 白名单 — 从 UCI bypass_ips / bypass_macs (list) 填 nft set element,
+# 指定设备 (NAS/IoT/电视盒子) 按源 IP/MAC 直连不走代理。
+setup_bypass() {
+    local ip mac
+    for ip in $(uci -q get sc-station.config.bypass_ips 2>/dev/null); do
+        [ -n "$ip" ] && nft add element inet sc_station lan_bypass4 "{ $ip }" 2>/dev/null
+    done
+    for mac in $(uci -q get sc-station.config.bypass_macs 2>/dev/null); do
+        [ -n "$mac" ] && nft add element inet sc_station lan_bypass_mac "{ $mac }" 2>/dev/null
+    done
+}
+
+# route_self 开时加 output 链 — 让**路由器本机**流量也走代理 (本机科学上网,
+# opkg/时间同步等也能翻)。防环路靠 mihomo config 的 routing-mark 0x163 (mihomo
+# 出站打它, 这里 output 链放行它直连, 其他本机流量打 0x162 走 tproxy)。
+setup_output_chain() {
+    [ "$(uci_get route_self)" = "1" ] || return 0
+    nft add chain inet sc_station output '{ type route hook output priority mangle; policy accept; }' 2>/dev/null
+    nft add rule inet sc_station output meta mark 0x163 accept 2>/dev/null
+    nft add rule inet sc_station output fib daddr type local accept 2>/dev/null
+    nft add rule inet sc_station output ip daddr @reserved_ip4 accept 2>/dev/null
+    nft add rule inet sc_station output ip6 daddr @reserved_ip6 accept 2>/dev/null
+    nft add rule inet sc_station output meta l4proto tcp meta mark set 0x162 accept 2>/dev/null
+    nft add rule inet sc_station output meta l4proto udp meta mark set 0x162 accept 2>/dev/null
 }
 
 # dnsmasq 全量转发给 mihomo DNS + 关 rebind 保护 (fake-ip 198.18/16 是保留地址,
@@ -271,6 +303,8 @@ service_started() {
     fi
 
     nft -f "$SC_NFT" 2>/dev/null          # 装 nft TPROXY 表
+    setup_bypass                           # 填 LAN bypass 白名单 element
+    setup_output_chain                     # route_self 开时加本机 output 链
     setup_iproute                          # 装策略路由
     setup_dnsmasq                          # 配 dnsmasq (最后做, DNS 永远最后开)
     restore_selected_node                  # 切回用户上次选的节点 (冷启动恢复)

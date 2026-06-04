@@ -43,6 +43,21 @@ o = s:option(Flag, "enabled", "启用",
 o.rmempty = false
 o.default = "0"
 
+-- 路由器本机也走代理 (默认只代理 LAN 设备)。
+o = s:option(Flag, "route_self", "本机也走代理",
+    "默认只代理 LAN 设备; 开启后路由器自己 (opkg / 时间同步等) 也走代理. 改完点保存并应用.")
+o.rmempty = false
+o.default = "0"
+
+-- LAN bypass 白名单 (IP / MAC) — 指定设备直连不走代理。
+o = s:option(DynamicList, "bypass_ips", "直连设备 IP",
+    "填了的 LAN 设备 IP 不走代理、直连 (NAS / IoT / 电视盒子). 改完点保存并应用.")
+o.datatype = "ipaddr"
+
+o = s:option(DynamicList, "bypass_macs", "直连设备 MAC",
+    "填了的 LAN 设备 MAC 不走代理、直连. 改完点保存并应用.")
+o.datatype = "macaddr"
+
 -- (接管模式已固定 **TPROXY 透明代理** — 照搬 OpenClash 自写 nft TPROXY +
 --  dnsmasq DNS 劫持, 不再给用户选 TUN/Sidecar; LAN 设备零配置自动走代理。)
 
@@ -81,30 +96,38 @@ o.cfgvalue = function(self, section)
         "admin", "services", "sc-station", "proxies")
     local select_url = luci.dispatcher.build_url(
         "admin", "services", "sc-station", "select_node")
+    local delay_url = luci.dispatcher.build_url(
+        "admin", "services", "sc-station", "group_delay")
     return string.format([[
-<select id="sc_node" style="min-width:260px"><option>加载中…</option></select>
+<select id="sc_node" style="min-width:300px"><option>加载中…</option></select>
 <button onclick="scSelectNode()">切换</button>
+<button onclick="scTestDelay()">测延迟</button>
 <span id="sc_node_msg" style="margin-left:8px;color:#888"></span>
 <script>
-var SC_GROUP = '';
+var SC_GROUP = '', SC_NODES = [], SC_DELAY = {};
+function scRenderOpts(now) {
+    var sel = document.getElementById('sc_node');
+    sel.innerHTML = '';
+    SC_NODES.forEach(function(n){
+        var op = document.createElement('option');
+        op.value = n;
+        var d = SC_DELAY[n];
+        op.textContent = n + (d !== undefined ? (d > 0 ? '  ('+d+'ms)' : '  (超时)') : '');
+        if (n === now) op.selected = true;
+        sel.appendChild(op);
+    });
+}
 function scLoadNodes() {
     fetch('%s').then(r=>r.json()).then(function(j){
-        var sel = document.getElementById('sc_node');
         var proxies = (j && j.proxies) || {};
         var group = null, gname = '';
         // 找第一个 Selector 类型的 group 当主选择器 (订阅一般有"节点选择")
         for (var k in proxies) {
             if (proxies[k] && proxies[k].type === 'Selector') { group = proxies[k]; gname = k; break; }
         }
-        if (!group) { sel.innerHTML = '<option>无可选节点 (先启动服务)</option>'; return; }
-        SC_GROUP = gname;
-        sel.innerHTML = '';
-        (group.all || []).forEach(function(n){
-            var op = document.createElement('option');
-            op.value = n; op.textContent = n;
-            if (n === group.now) op.selected = true;
-            sel.appendChild(op);
-        });
+        if (!group) { document.getElementById('sc_node').innerHTML = '<option>无可选节点 (先启动服务)</option>'; return; }
+        SC_GROUP = gname; SC_NODES = group.all || [];
+        scRenderOpts(group.now);
     }).catch(function(){
         document.getElementById('sc_node').innerHTML = '<option>需先启动服务</option>';
     });
@@ -120,9 +143,22 @@ function scSelectNode() {
         .then(r=>r.json()).then(function(j){ msg.textContent = j.ok ? '✅ 已切到 '+node : '切换失败'; })
         .catch(function(){ msg.textContent = '切换失败'; });
 }
+function scTestDelay() {
+    if (!SC_GROUP) return;
+    var msg = document.getElementById('sc_node_msg');
+    msg.textContent = '测速中… (约 15 秒)';
+    fetch('%s', {method:'POST',
+        headers:{'Content-Type':'application/x-www-form-urlencoded'},
+        body:'token='+encodeURIComponent(L.env.token)+'&group='+encodeURIComponent(SC_GROUP)})
+        .then(r=>r.json()).then(function(j){
+            SC_DELAY = j || {};
+            scRenderOpts(document.getElementById('sc_node').value);
+            msg.textContent = '✅ 测速完成';
+        }).catch(function(){ msg.textContent = '测速失败'; });
+}
 scLoadNodes();
 </script>
-]], proxies_url, select_url)
+]], proxies_url, select_url, delay_url)
 end
 o.rawhtml = true
 

@@ -58,6 +58,9 @@ function index()
         call("action_proxies"), nil).leaf = true
     entry({"admin", "services", "sc-station", "select_node"},
         post(action_select_node), nil).leaf = true
+    -- 测整组节点延迟 (POST, 代理 mihomo /group/<group>/delay)。
+    entry({"admin", "services", "sc-station", "group_delay"},
+        post(action_group_delay), nil).leaf = true
 end
 
 -- 顶层动态 dispatch — 每次请求读 auth_token 再 redirect, 绕开 indexcache
@@ -216,4 +219,32 @@ function action_select_node()
     uci:commit("sc-station")
     luci.http.prepare_content("application/json")
     luci.http.write_json({ ok = true })
+end
+
+-- 测整组节点延迟 → 代理 mihomo /group/<group>/delay (gstatic 204 测速), 返回
+-- {"节点名": 延迟ms, ...} 给 overview 选择器显示。
+function action_group_delay()
+    local uci = require("luci.model.uci").cursor()
+    local cport = uci:get("sc-station", "config", "controller_port") or "9090"
+    local group = luci.http.formvalue("group") or ""
+    if group == "" then
+        luci.http.status(400, "missing group")
+        return
+    end
+    local function urlesc(s)
+        return (s:gsub("[^%w%-%._~]", function(c)
+            return string.format("%%%02X", string.byte(c))
+        end))
+    end
+    -- url 参数本身要 URL 编码 (http://→http%3A...); format 里 %% 转义。
+    local cmd = string.format(
+        "curl -s --max-time 15 " ..
+        "'http://127.0.0.1:%s/group/%s/delay?url=http%%3A%%2F%%2Fwww.gstatic.com%%2Fgenerate_204&timeout=3000' " ..
+        "2>/dev/null",
+        cport, urlesc(group))
+    local handle = io.popen(cmd)
+    local body = handle:read("*a") or ""
+    handle:close()
+    luci.http.prepare_content("application/json")
+    luci.http.write((body ~= "" and body) or "{}")
 end

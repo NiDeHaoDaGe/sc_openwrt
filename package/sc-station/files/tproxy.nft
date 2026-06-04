@@ -52,6 +52,17 @@ table inet sc_station {
         }
     }
 
+    # LAN bypass 白名单 —— init (setup_bypass) 从 UCI bypass_ips/bypass_macs 填
+    # element (指定 NAS/IoT/电视盒子 按源 IP / MAC 直连不走代理)。空集时无影响。
+    set lan_bypass4 {
+        type ipv4_addr
+        flags interval
+        auto-merge
+    }
+    set lan_bypass_mac {
+        type ether_addr
+    }
+
     # ===== LAN 转发流量: 打 mark + TPROXY 到 mihomo =====
     # priority mangle (-150) 早于 fw4 的 dstnat, 在 NAT 前完成投递。
     chain prerouting {
@@ -63,6 +74,10 @@ table inet sc_station {
         # 保留 / 私网 / 组播 bypass (注意 fake-ip 198.18/16 不在内)
         ip  daddr @reserved_ip4 accept
         ip6 daddr @reserved_ip6 accept
+
+        # LAN 白名单设备 (源 IP / MAC) 直连不走代理 (NAS/IoT/电视盒子)
+        ip saddr @lan_bypass4 accept
+        ether saddr @lan_bypass_mac accept
 
         # TCP / UDP → TPROXY 投递到 mihomo 的 tproxy-port (同时打 mark 供策略路由)
         meta l4proto tcp meta mark set 0x162 tproxy ip  to 127.0.0.1:7893 accept
