@@ -43,23 +43,45 @@ sc_api_resolve_panel() {
     local oss_urls="$1"
     local fallback="$2"
     local oldifs="$IFS"
+    # 1. 拉 OSS manifest, 取**全部**端点 (第一个能解析的 manifest 赢)。
+    local eps=""
     IFS=','
     # shellcheck disable=SC2086
     set -- $oss_urls
     IFS="$oldifs"
-    local oss manifest ep
+    local oss manifest
     for oss in "$@"; do
         [ -n "$oss" ] || continue
         manifest=$(curl -fsSL --max-time 8 -A "$SC_API_UA" "$oss" 2>/dev/null) || continue
-        # hi.json 两种格式: ["https://..."] 或 {"endpoints":["https://..."]}
-        ep=$(printf '%s' "$manifest" | jq -r \
-            'if type=="array" then (.[0] // empty) elif type=="object" then (.endpoints[0] // empty) else empty end' \
+        # hi.json: ["https://.."] 或 {"endpoints":["https://.."]}, 取全部端点
+        eps=$(printf '%s' "$manifest" | jq -r \
+            'if type=="array" then .[] elif type=="object" then (.endpoints[]?) else empty end' \
             2>/dev/null)
-        if [ -n "$ep" ] && [ "$ep" != "null" ]; then
+        [ -n "$eps" ] && break
+    done
+    # 2-3. 候选 = OSS-discovered 端点 (按 OSS 里的顺序) + fallback (apiEndpoints);
+    #      **逐个 probe 连通性, 选第一个能连上的** (DNS+TCP+TLS 通即可)。这才是
+    #      关键: OSS 列表里**第一个可能已失效** (如 dbzk.api.97nr.com 解析不了),
+    #      要 probe 出当前活的那个用 —— 跟 Flutter XboardClient._pickEndpoint
+    #      "哪个通用哪个" 一致, 而不是死认列表第一个。
+    local ep
+    for ep in $eps "$fallback"; do
+        [ -n "$ep" ] || continue
+        ep="${ep%/}"  # 去尾部斜杠
+        # probe **明文 API 是否真能用** (不是光看连得上): GET guest/comm/config
+        # 返 2xx 才算活 (-f 让 HTTP 错误码也当失败)。三种会被跳过:
+        #   ① DNS 解析失败 (如 dbzk.api.97nr.com)
+        #   ② 中间件**要求加密 x-salt**, 对明文路径返 nginx 404 (cu.k 这种)
+        #   ③ panel 直连被 nginx 挡 /api/v1 → 404
+        # 只有**明文转发** (返 200) 的端点被选 —— sc-api.sh 走明文 API, 只能用
+        # 这种。连通 probe 不够 (cu.k 连得上但明文 login 404), 必须 probe 真 API。
+        if curl -fsS --max-time 5 -A "$SC_API_UA" -o /dev/null \
+               "$ep/api/v1/guest/comm/config" 2>/dev/null; then
             printf '%s' "$ep"
             return 0
         fi
     done
+    # 4. 一个都没 probe 通, 仍回 fallback (让后续 login 报具体网络错误)。
     printf '%s' "$fallback"
 }
 
