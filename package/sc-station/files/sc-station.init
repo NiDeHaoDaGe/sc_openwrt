@@ -164,20 +164,28 @@ setup_iproute() {
 # 默认会被 dnsmasq 当 DNS rebind 攻击丢弃 → 解析空)。
 setup_dnsmasq() {
     mkdir -p /tmp/dnsmasq.d
+    # drop-in **只放 no-resolv + server** —— `cache-size` 不能放 drop-in: OpenWrt
+    # dnsmasq 主配置 (UCI cachesize) 已有, drop-in 再写一遍 dnsmasq 报 "illegal
+    # repeated keyword" **整个起不来 = 全屋 DNS 挂** (真机实测 line 3)。cache-size
+    # + rebind 走 UCI 统一管理。
     cat > "$SC_DNSMASQ" <<EOF
 no-resolv
 server=127.0.0.1#$DNS_PORT
-cache-size=0
 EOF
-    if [ "$(uci -q get dhcp.@dnsmasq[0].rebind_protection)" != "0" ]; then
-        uci set dhcp.@dnsmasq[0].rebind_protection='0'
-        uci commit dhcp
-    fi
+    # fake-ip 不能被 dnsmasq 缓存 (cachesize=0); fake-ip 198.18/16 是保留地址,
+    # 关 rebind 保护否则被 dnsmasq 当 DNS rebind 攻击丢弃 (解析空)。
+    uci set dhcp.@dnsmasq[0].cachesize='0'
+    uci set dhcp.@dnsmasq[0].rebind_protection='0'
+    uci commit dhcp
     /etc/init.d/dnsmasq restart 2>/dev/null
 }
 
 restore_dnsmasq() {
     rm -f "$SC_DNSMASQ"
+    # 恢复 dnsmasq 默认 (删我们的 cachesize=0, 恢复 rebind 保护)
+    uci -q delete dhcp.@dnsmasq[0].cachesize
+    uci set dhcp.@dnsmasq[0].rebind_protection='1'
+    uci commit dhcp
     /etc/init.d/dnsmasq restart 2>/dev/null
 }
 

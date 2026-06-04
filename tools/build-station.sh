@@ -87,7 +87,9 @@ VERSION="${VERSION:-5.0.0}"
 #  13 = login/fetch 共享一次 resolve (login 输出 token+panel, fetch/refresh 复用
 #       resolved_panel) — 修二次 resolve 偶发 fallback 加密 cu.k 导致节点间歇
 #       "未获取"/刷新无用 (非 5 分钟校验)
-RELEASE="${RELEASE:-13}"
+#  14 = dnsmasq drop-in 去掉 cache-size (跟主配置 UCI cachesize 重复, dnsmasq 报
+#       "illegal repeated keyword" 整个起不来 = 全屋 DNS 挂), 改 UCI 设 cachesize=0
+RELEASE="${RELEASE:-14}"
 
 # mihomo binary 命名: GitHub MetaCubeX/mihomo release 用 arch tag.
 # build-linux.yml (sc_linux) v1.19.24 实测过, 我们用同款.
