@@ -30,6 +30,39 @@ sc_api_set_panel() {
     SC_API_PANEL="$1"
 }
 
+# OSS 端点发现 —— 跟 Flutter OssManifestResolver 对齐。从 OSS manifest URL
+# 列表 (station.json 的 ossUrls) 拉端点清单, 优先用 OSS-discovered 的;
+# OSS 全挂才 fallback 到烧死的 apiEndpoints。这样运营方换中间件地址只需更新
+# OSS 上的 hi.json, 不用重发 .ipk —— 之前 sc-api.sh 直接用烧死的 apiEndpoints,
+# 地址一失效 (如 dbzk.api.97nr.com 解析不了) 就登录不了, 跟 Flutter 客户端
+# 不一致 (它们 OSS-discovered 优先)。
+#   $1 = oss_urls (逗号分隔, 可空)
+#   $2 = fallback (apiEndpoints[0], OSS 全失败时用)
+# stdout: 选定的 API base URL。
+sc_api_resolve_panel() {
+    local oss_urls="$1"
+    local fallback="$2"
+    local oldifs="$IFS"
+    IFS=','
+    # shellcheck disable=SC2086
+    set -- $oss_urls
+    IFS="$oldifs"
+    local oss manifest ep
+    for oss in "$@"; do
+        [ -n "$oss" ] || continue
+        manifest=$(curl -fsSL --max-time 8 -A "$SC_API_UA" "$oss" 2>/dev/null) || continue
+        # hi.json 两种格式: ["https://..."] 或 {"endpoints":["https://..."]}
+        ep=$(printf '%s' "$manifest" | jq -r \
+            'if type=="array" then (.[0] // empty) elif type=="object" then (.endpoints[0] // empty) else empty end' \
+            2>/dev/null)
+        if [ -n "$ep" ] && [ "$ep" != "null" ]; then
+            printf '%s' "$ep"
+            return 0
+        fi
+    done
+    printf '%s' "$fallback"
+}
+
 # 内部 helper: 跑 curl, 返回 body 跟 status code. body 走 stdout,
 # status code 通过 last line marker 区分. caller 用 sed/grep 解.
 _sc_api_curl() {

@@ -49,9 +49,10 @@ function m.handle(self, state, data)
         return
     end
 
-    local panel = uci:get("sc-station", "config", "panel_url") or ""
-    if panel == "" then
-        m.message = "panel_url 未配置 (检查 .ipk 是否完整安装)"
+    local panel_fallback = uci:get("sc-station", "config", "panel_url") or ""
+    local oss_urls = uci:get("sc-station", "config", "oss_urls") or ""
+    if panel_fallback == "" and oss_urls == "" then
+        m.message = "端点未配置 (检查 .ipk 是否完整安装)"
         return
     end
 
@@ -61,10 +62,17 @@ function m.handle(self, state, data)
         return "'" .. s:gsub("'", "'\\''") .. "'"
     end
 
+    -- 先走 **OSS 端点发现** (跟 Flutter OssManifestResolver 一致):
+    -- sc_api_resolve_panel 拉 oss_urls 选当前有效的中间件地址; OSS 全挂才
+    -- fallback 到烧死的 panel_url (apiEndpoints[0])。一条 shell 里 $(resolve)
+    -- 的输出直接喂给 set_panel, 再 login —— 这样运营方换地址只更新 OSS,
+    -- 不用重发 .ipk (修了 dbzk.api.97nr.com 这种烧死地址失效就登不了的问题)。
     local cmd_login = string.format(
-        ". /usr/lib/sc-station/sc-api.sh && sc_api_set_panel %s && " ..
+        ". /usr/lib/sc-station/sc-api.sh && " ..
+        "sc_api_set_panel \"$(sc_api_resolve_panel %s %s)\" && " ..
         "sc_api_login %s %s 2>&1",
-        shell_escape(panel), shell_escape(em), shell_escape(pw))
+        shell_escape(oss_urls), shell_escape(panel_fallback),
+        shell_escape(em), shell_escape(pw))
 
     local handle = io.popen(cmd_login)
     local result = handle:read("*a") or ""

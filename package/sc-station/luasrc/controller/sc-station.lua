@@ -82,16 +82,20 @@ end
 function action_refresh_subscribe()
     local uci = require("luci.model.uci").cursor()
     local token = uci:get("sc-station", "config", "auth_token") or ""
-    local panel = uci:get("sc-station", "config", "panel_url") or ""
-    if token == "" or panel == "" then
+    local panel_fallback = uci:get("sc-station", "config", "panel_url") or ""
+    local oss_urls = uci:get("sc-station", "config", "oss_urls") or ""
+    if token == "" or (panel_fallback == "" and oss_urls == "") then
         luci.http.status(401, "Not logged in")
         return
     end
-    -- 调 sc-api.sh getSubscribe, 写 UCI.
+    -- 调 sc-api.sh getSubscribe, 写 UCI。先 OSS 端点发现 (跟 login 一致),
+    -- $(resolve) 输出喂给 set_panel, OSS 全挂 fallback panel_url。
     local cmd = string.format(
-        ". /usr/lib/sc-station/sc-api.sh && sc_api_set_panel '%s' && " ..
+        ". /usr/lib/sc-station/sc-api.sh && " ..
+        "sc_api_set_panel \"$(sc_api_resolve_panel '%s' '%s')\" && " ..
         "sc_api_get_subscribe '%s' 2>/dev/null",
-        panel:gsub("'", "'\\''"), token:gsub("'", "'\\''"))
+        oss_urls:gsub("'", "'\\''"), panel_fallback:gsub("'", "'\\''"),
+        token:gsub("'", "'\\''"))
     local handle = io.popen(cmd)
     local sub_url = handle:read("*a")
     handle:close()

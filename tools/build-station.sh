@@ -43,6 +43,10 @@ NAME="$(jq -er .name "$JSON")"
 # Flutter 桌面/手机客户端一致(它们也是用 OSS-discovered/apiEndpoints, 从不
 # 直连 panelEndpoints 调 API)。变量名沿用 PANEL_URL 但实际是 API base。
 PANEL_URL="$(jq -er '.apiEndpoints[0]' "$JSON")"
+# ossUrls (逗号分隔) — sc-api.sh 运行时拉 OSS manifest 动态发现端点 (跟
+# Flutter OssManifestResolver 一致): 运营方换中间件地址只更新 OSS 上的
+# hi.json, 不用重发 .ipk。OSS 全挂才 fallback 到 panel_url (apiEndpoints[0])。
+OSS_URLS="$(jq -er '.ossUrls | join(",")' "$JSON" 2>/dev/null || echo '')"
 # phase 1 — global version. phase 3 改读 root VERSION file 或 git tag.
 VERSION="${VERSION:-5.0.0}"
 # RELEASE 每次改完重 build 都 +1, 不然 opkg 看同版本号 (VERSION 还是 5.0.0)
@@ -50,7 +54,8 @@ VERSION="${VERSION:-5.0.0}"
 # 正常识别升级。
 #   1 = 初版 / 2 = form() 修表单令牌 + sc-api auth_data
 #   3 = overview 页 urltoken nil 崩溃修复 (新版 ucode LuCI 兼容)
-RELEASE="${RELEASE:-3}"
+#   4 = sc-api OSS 端点发现 (修烧死 apiEndpoints 失效就登不了)
+RELEASE="${RELEASE:-4}"
 
 # mihomo binary 命名: GitHub MetaCubeX/mihomo release 用 arch tag.
 # build-linux.yml (sc_linux) v1.19.24 实测过, 我们用同款.
@@ -146,6 +151,12 @@ sed -i -E \
 if ! grep -q '^\toption panel_url ' "$BUILD_DIR/files/sc-station.config"; then
     sed -i "/^\toption station '/a\\
 \toption panel_url '${PANEL_URL}'" "$BUILD_DIR/files/sc-station.config"
+fi
+# oss_urls UCI 字段 — sc-api.sh OSS 端点发现用 (login / refresh 先拉 OSS,
+# 全挂才用 panel_url fallback)。跟 Flutter OssManifestResolver 一致。
+if ! grep -q '^\toption oss_urls ' "$BUILD_DIR/files/sc-station.config"; then
+    sed -i "/^\toption station '/a\\
+\toption oss_urls '${OSS_URLS}'" "$BUILD_DIR/files/sc-station.config"
 fi
 
 # 复制 mihomo binary 到 package files/ (Makefile Build/Compile 验证 +
