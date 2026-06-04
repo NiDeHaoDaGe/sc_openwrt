@@ -244,6 +244,12 @@ start_service() {
     enabled=$(uci_get enabled)
     [ "$enabled" = "1" ] || {
         echo "sc-station: disabled in UCI" >&2
+        # **enabled=0 时强制清理** —— LuCI 关"启用"开关触发 reload, procd 停了
+        # mihomo instance 但**不调 stop_service**, 导致 nft/ip rule 残留 → LAN
+        # 流量被死规则抓去 tproxy 到已停的 mihomo → 全断网 (真机实测: 关闭后 nft/
+        # iprule 还在、客户端 DNS timeout)。这里补一刀清理。
+        restore_dnsmasq
+        cleanup_rules
         return 0
     }
 
@@ -315,6 +321,14 @@ stop_service() {
     restore_dnsmasq
     cleanup_rules
     # procd 随后自动 kill mihomo (USE_PROCD)。
+}
+
+# procd 钩子: instance 停止后调用 —— **兜底清理**。LuCI 关"启用"开关触发 reload
+# 时, procd 直接停 mihomo instance、不走 stop_service, 这个钩子补上清理 nft/
+# ip rule/dnsmasq, 避免死规则抓流量导致 LAN 断网。
+service_stopped() {
+    restore_dnsmasq
+    cleanup_rules
 }
 
 reload_service() {
