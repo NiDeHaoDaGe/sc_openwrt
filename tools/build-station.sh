@@ -62,7 +62,10 @@ VERSION="${VERSION:-5.0.0}"
 #   4 = sc-api OSS 端点发现 (修烧死 apiEndpoints 失效就登不了)
 #   5 = probe 改看 body .data 不看状态码 (Xboard 变种 404 也算成功的反扫描坑)
 #       + 候选加 panelEndpoints (加密中间件用不了时回落明文 panel 直连)
-RELEASE="${RELEASE:-5}"
+#   6 = _sc_api_curl 去 -f (login/订阅实际请求也别被 404 反扫描误杀, 这是
+#       login HTTP failed 真因) + resolve fallback 回第一个候选 (不是死的
+#       apiEndpoints[0]) + 修 login.lua cmd_sub panel nil 崩
+RELEASE="${RELEASE:-6}"
 
 # mihomo binary 命名: GitHub MetaCubeX/mihomo release 用 arch tag.
 # build-linux.yml (sc_linux) v1.19.24 实测过, 我们用同款.

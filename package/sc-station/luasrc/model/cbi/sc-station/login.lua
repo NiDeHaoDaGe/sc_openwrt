@@ -93,11 +93,14 @@ function m.handle(self, state, data)
 
     local token = result
 
-    -- 立即拉 subscribe URL.
+    -- 立即拉 subscribe URL. 重新 resolve (跟 cmd_login 一致) —— 不能用单独
+    -- 的 panel 变量 (3 参数改版后已删, 用它会 `nil:gsub` 当场崩)。
     local cmd_sub = string.format(
-        ". /usr/lib/sc-station/sc-api.sh && sc_api_set_panel %s && " ..
+        ". /usr/lib/sc-station/sc-api.sh && " ..
+        "sc_api_set_panel \"$(sc_api_resolve_panel %s %s %s)\" && " ..
         "sc_api_get_subscribe %s 2>&1",
-        shell_escape(panel), shell_escape(token))
+        shell_escape(oss_urls), shell_escape(api_endpoints),
+        shell_escape(panel_endpoints), shell_escape(token))
     local h2 = io.popen(cmd_sub)
     local sub_url = h2:read("*a") or ""
     h2:close()

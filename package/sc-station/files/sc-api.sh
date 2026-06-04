@@ -87,8 +87,16 @@ sc_api_resolve_panel() {
             return 0
         fi
     done
-    # 4. 一个都没 probe 通, 回 apiEndpoints[0] (让后续 login 报具体网络错误)。
-    printf '%s' "${api_endpoints%%,*}"
+    # 4. 一个都没 probe 通, 回**第一个候选** (OSS[0] → api[0] → panel[0])。
+    #    probe 用 guest/comm/config, 但有的中间件 (cu.k) 对这个路径 nginx 404、
+    #    却对 login 路径正常转发 → probe 误杀。fallback 回第一个候选给它机会,
+    #    让后续 login 用真实账号实际试 (去 -f 后 login 看 body 不看状态码)。
+    #    不再固定回 apiEndpoints[0] —— 那可能是已失效的 dbzk 这种死地址。
+    local first
+    # shellcheck disable=SC2086
+    for first in $eps $api_list $panel_list; do
+        [ -n "$first" ] && { printf '%s' "${first%/}"; return 0; }
+    done
 }
 
 # 内部 helper: 跑 curl, 返回 body 跟 status code. body 走 stdout,
@@ -105,7 +113,12 @@ _sc_api_curl() {
     }
 
     local url="${SC_API_PANEL}${path}"
-    local args="-fsS --max-time $SC_API_TIMEOUT -A '$SC_API_UA'"
+    # **不要 -f**: 这个 Xboard 变种**成功也返 HTTP 404**(反扫描伪装), -f 会把
+    # 带 token 的 404 响应当失败 → 就是 login 报 "curl 404 / HTTP failed" 的
+    # 真因 (后端明文没问题, 是 -f 错杀)。-sS 拿到 body, 由 caller (login /
+    # get_subscribe) 用 jq 解析字段 (.data.auth_data / .subscribe_url) 判断成败,
+    # **不看 HTTP 状态码**。真网络失败 (DNS/连接) curl 仍返回非 0, caller || catch。
+    local args="-sS --max-time $SC_API_TIMEOUT -A '$SC_API_UA'"
 
     [ -n "$token" ] && args="$args -H 'Authorization: $token'"
     [ "$method" = "POST" ] && [ -n "$data" ] && \
