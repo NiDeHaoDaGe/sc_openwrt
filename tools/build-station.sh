@@ -91,7 +91,9 @@ VERSION="${VERSION:-5.0.0}"
 #       "illegal repeated keyword" 整个起不来 = 全屋 DNS 挂), 改 UCI 设 cachesize=0
 #  15 = action_status 改 controller 端口探测 (pgrep 在 respawn 间隙误判"已停止",
 #       端口被 listen 才是 mihomo 真在跑; 真机实测 pgrep 空但 9090 被占)
-RELEASE="${RELEASE:-15}"
+#  16 = fetch_to_file 重试 3 次 (panel 新登录后订阅有几秒生成延迟, 第一次
+#       getSubscribe/client/subscribe 拿空 → 节点"未获取", 退出重登才好)
+RELEASE="${RELEASE:-16}"
 
 # mihomo binary 命名: GitHub MetaCubeX/mihomo release 用 arch tag.
 # build-linux.yml (sc_linux) v1.19.24 实测过, 我们用同款.

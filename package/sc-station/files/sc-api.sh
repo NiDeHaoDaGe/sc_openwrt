@@ -247,10 +247,21 @@ sc_api_fetch_yaml() {
 sc_api_fetch_to_file() {
     local auth_token="$1"
     local out_file="$2"
-    local sub_token
-    sub_token=$(sc_api_get_subscribe "$auth_token") || return 1
-    sc_api_fetch_yaml "$sub_token" "$out_file" || return 1
-    printf '%s' "$sub_token"
+    local sub_token i=0
+    # **重试 3 次 (间隔 2s)** —— panel 新登录后订阅可能有几秒生成延迟, 第一次
+    # getSubscribe / client/subscribe 偶发拿到空/未就绪 → 节点 "未获取", 退出
+    # 重新登录又好 (真机间歇复现)。重试缓解, 成功立即返回 (不会白等)。
+    while [ $i -lt 3 ]; do
+        if sub_token=$(sc_api_get_subscribe "$auth_token") && \
+           [ -n "$sub_token" ] && \
+           sc_api_fetch_yaml "$sub_token" "$out_file"; then
+            printf '%s' "$sub_token"
+            return 0
+        fi
+        i=$((i + 1))
+        [ $i -lt 3 ] && sleep 2
+    done
+    return 1
 }
 
 # Get user info (用户名 / 套餐 / 到期 / 流量) — overview 页显示用.
