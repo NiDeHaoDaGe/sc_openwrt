@@ -84,7 +84,10 @@ VERSION="${VERSION:-5.0.0}"
 #  12 = phase 2 完全照搬 OpenClash: 自写 nft TPROXY (table inet sc_station) +
 #       dnsmasq DNS 劫持 (不用 mihomo 内置 TUN) + 完整 fake-ip DNS 国内外分流
 #       + ship geodata (修 MMDB invalid 国内卡) + 依赖换 kmod-nft-tproxy/socket
-RELEASE="${RELEASE:-12}"
+#  13 = login/fetch 共享一次 resolve (login 输出 token+panel, fetch/refresh 复用
+#       resolved_panel) — 修二次 resolve 偶发 fallback 加密 cu.k 导致节点间歇
+#       "未获取"/刷新无用 (非 5 分钟校验)
+RELEASE="${RELEASE:-13}"
 
 # mihomo binary 命名: GitHub MetaCubeX/mihomo release 用 arch tag.
 # build-linux.yml (sc_linux) v1.19.24 实测过, 我们用同款.

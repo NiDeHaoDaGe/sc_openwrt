@@ -67,15 +67,19 @@ function m.handle(self, state, data)
         return "'" .. s:gsub("'", "'\\''") .. "'"
     end
 
-    -- 先走 **OSS 端点发现 + 自动选活端点** (跟 Flutter 一致):
-    -- sc_api_resolve_panel 候选 OSS → apiEndpoints → panelEndpoints, probe 选第一个
-    -- 明文 API 真能用的 (看 body 有没有 .data, **不看状态码** —— 这 Xboard 变种
-    -- 404 也算成功)。加密中间件 (要 x-salt) body 解不了会被跳过, 回落明文 panel。
-    -- $(resolve) 输出喂给 set_panel 再 login。运营方换地址只更新 OSS, 不用重发 .ipk。
+    -- OSS 端点发现 + 自动选活端点: resolve 候选 OSS → apiEndpoints →
+    -- panelEndpoints, probe 选第一个明文 API 真能用的。
+    -- **关键: login 和 fetch 共享一次 resolve** —— cmd_login 输出两行
+    -- "token\npanel", 下面 fetch 复用同一个 panel, **不再二次 resolve**。二次
+    -- resolve 会偶发 probe 失败 → fallback 到第一个候选(加密 cu.k) → fetch 拿到
+    -- 加密响应 grep 不到 proxies → "未获取" (真机间歇复现, 重新登录又好 = 二次
+    -- resolve 这次恰好选对 dbzk, **不是"5分钟校验"**)。
     local cmd_login = string.format(
         ". /usr/lib/sc-station/sc-api.sh && " ..
-        "sc_api_set_panel \"$(sc_api_resolve_panel %s %s %s)\" && " ..
-        "sc_api_login %s %s 2>&1",
+        "SC_P=$(sc_api_resolve_panel %s %s %s) && " ..
+        "sc_api_set_panel \"$SC_P\" && " ..
+        "SC_T=$(sc_api_login %s %s) && " ..
+        "printf '%%s\\n%%s\\n' \"$SC_T\" \"$SC_P\" 2>&1",
         shell_escape(oss_urls), shell_escape(api_endpoints),
         shell_escape(panel_endpoints), shell_escape(em), shell_escape(pw))
 
@@ -84,35 +88,40 @@ function m.handle(self, state, data)
     local ok = handle:close()
     result = result:gsub("%s+$", "")
 
-    -- sc_api_login 成功时 stdout 是 token (无前缀); 失败时 stderr 一行
-    -- "sc-api: ..." . 简单 heuristic: 含 "sc-api:" 就是失败.
+    -- login 成功 → "token\npanel"; 失败时 sc_api_login 的 "sc-api:..." stderr
+    -- 会因 && 链断让 printf 不执行, result 只含错误行。
     if not ok or result:find("sc%-api:") or result == "" then
         m.message = "登录失败: " .. result
         return
     end
 
-    local token = result
+    -- 解析两行: 第一行 token, 第二行 login 验证过的 panel (fetch 复用它)
+    local token = result:match("^([^\n]*)")
+    local panel = result:match("([^\n]*)$")
+    if not token or token == "" then
+        m.message = "登录返回异常: " .. result
+        return
+    end
 
-    -- 立即拉 mihomo YAML 存本地 (跟 Win10 一致, **不存 5 分钟过期的
-    -- subscribe_url**)。sc_api_fetch_to_file: getSubscribe 拿稳定 subscribe
-    -- token → client/subscribe?flag=meta (UA clash.meta) 拉 YAML 写
-    -- /etc/sc-station/subscribe.yaml, 输出 subscribe token 存 UCI 供刷新复用。
-    -- 重新 resolve (io.popen 是新进程, 上面的 set_panel 不持久)。
+    -- 立即拉 mihomo YAML 存本地。**复用 login 验证过的 panel** (不再二次
+    -- resolve, 避免偶发 fallback 到加密 cu.k 导致 "未获取")。sc_api_fetch_to_file:
+    -- getSubscribe 拿稳定 subscribe token → client/subscribe?flag=meta 拉 YAML
+    -- 写 /etc/sc-station/subscribe.yaml。
     local cmd_fetch = string.format(
         ". /usr/lib/sc-station/sc-api.sh && " ..
-        "sc_api_set_panel \"$(sc_api_resolve_panel %s %s %s)\" && " ..
+        "sc_api_set_panel %s && " ..
         "sc_api_fetch_to_file %s /etc/sc-station/subscribe.yaml 2>&1",
-        shell_escape(oss_urls), shell_escape(api_endpoints),
-        shell_escape(panel_endpoints), shell_escape(token))
+        shell_escape(panel), shell_escape(token))
     local h2 = io.popen(cmd_fetch)
     local sub_token = h2:read("*a") or ""
     h2:close()
     sub_token = sub_token:gsub("%s+$", "")
 
     -- 登录成功了 → **无论拉节点成不成功都存 auth_token + 进 overview** ——
-    -- 拉节点失败 (端点偶发 / token) 不该卡在登录页报错, 让用户进概览页手动点
-    -- "刷新节点"重试 (用户建议)。
+    -- 拉节点失败不该卡在登录页, 让用户进概览页手动"刷新节点"重试。
+    -- **存 resolved_panel** 供 refresh 复用 (refresh 也不再二次 resolve)。
     uci:set("sc-station", "config", "auth_token", token)
+    uci:set("sc-station", "config", "resolved_panel", panel)
     uci:set("sc-station", "config", "user_email", em)
     if sub_token ~= "" and not sub_token:find("sc%-api:") then
         uci:set("sc-station", "config", "subscribe_token", sub_token)

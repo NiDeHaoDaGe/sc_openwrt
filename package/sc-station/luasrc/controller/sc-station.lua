@@ -100,15 +100,26 @@ function action_refresh_subscribe()
         luci.http.status(401, "Not logged in")
         return
     end
-    -- 重拉 mihomo YAML 存本地 (fetch_to_file: getSubscribe 拿稳定 token →
-    -- client/subscribe?flag=meta + UA clash.meta + 写 subscribe.yaml)。**不再
-    -- 存 5 分钟过期的 subscribe_url**。先 OSS 发现 + probe 选活端点 (跟 login 一致)。
-    local cmd = string.format(
-        ". /usr/lib/sc-station/sc-api.sh && " ..
-        "sc_api_set_panel \"$(sc_api_resolve_panel '%s' '%s' '%s')\" && " ..
-        "sc_api_fetch_to_file '%s' /etc/sc-station/subscribe.yaml 2>/dev/null",
-        oss_urls:gsub("'", "'\\''"), api_endpoints:gsub("'", "'\\''"),
-        panel_endpoints:gsub("'", "'\\''"), token:gsub("'", "'\\''"))
+    -- 重拉 mihomo YAML 存本地。**优先复用 login 存的 resolved_panel** (不二次
+    -- resolve, 避免偶发 fallback 到加密 cu.k → 刷新失败 = "刷新节点无用"); 没存
+    -- 过才回退 OSS 发现 + probe。fetch_to_file: getSubscribe 拿稳定 token →
+    -- client/subscribe?flag=meta + UA clash.meta + 写 subscribe.yaml。
+    local rpanel = uci:get("sc-station", "config", "resolved_panel") or ""
+    local cmd
+    if rpanel ~= "" then
+        cmd = string.format(
+            ". /usr/lib/sc-station/sc-api.sh && " ..
+            "sc_api_set_panel '%s' && " ..
+            "sc_api_fetch_to_file '%s' /etc/sc-station/subscribe.yaml 2>/dev/null",
+            rpanel:gsub("'", "'\\''"), token:gsub("'", "'\\''"))
+    else
+        cmd = string.format(
+            ". /usr/lib/sc-station/sc-api.sh && " ..
+            "sc_api_set_panel \"$(sc_api_resolve_panel '%s' '%s' '%s')\" && " ..
+            "sc_api_fetch_to_file '%s' /etc/sc-station/subscribe.yaml 2>/dev/null",
+            oss_urls:gsub("'", "'\\''"), api_endpoints:gsub("'", "'\\''"),
+            panel_endpoints:gsub("'", "'\\''"), token:gsub("'", "'\\''"))
+    end
     local handle = io.popen(cmd)
     local sub_token = handle:read("*a")
     handle:close()
