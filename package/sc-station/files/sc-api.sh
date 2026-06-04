@@ -30,18 +30,29 @@ sc_api_set_panel() {
     SC_API_PANEL="$1"
 }
 
-# OSS 端点发现 —— 跟 Flutter OssManifestResolver 对齐。从 OSS manifest URL
-# 列表 (station.json 的 ossUrls) 拉端点清单, 优先用 OSS-discovered 的;
-# OSS 全挂才 fallback 到烧死的 apiEndpoints。这样运营方换中间件地址只需更新
-# OSS 上的 hi.json, 不用重发 .ipk —— 之前 sc-api.sh 直接用烧死的 apiEndpoints,
-# 地址一失效 (如 dbzk.api.97nr.com 解析不了) 就登录不了, 跟 Flutter 客户端
-# 不一致 (它们 OSS-discovered 优先)。
-#   $1 = oss_urls (逗号分隔, 可空)
-#   $2 = fallback (apiEndpoints[0], OSS 全失败时用)
+# OSS 端点发现 + 自动选活端点 —— 跟 Flutter OssManifestResolver + _pickEndpoint
+# 对齐。候选 = OSS-discovered → apiEndpoints → panelEndpoints, 逐个 probe 选第一个
+# **明文 API 真能用**的。运营方换地址只更新 OSS, 不用重发 .ipk。
+#
+# **关键: probe 绝不能看 HTTP 状态码!** 这个 Xboard 变种**成功也返 HTTP 404**
+# (反扫描伪装), 跟 Flutter xboard_client.dart 注释一致 ("returns HTTP 404 even on
+# success as an anti-scanner trick" / "some panels return 404 even on success")。
+# 之前我用 -f (要 2xx) 正好踩这坑, 活端点被当死的跳过。唯一可靠信号 = **响应
+# body 是不是明文 Xboard JSON (有 .data)**:
+#   - 明文 panel / 中间件 (即使 HTTP 404) body 有 .data  → 选中 (sc-api 明文能用)
+#   - **加密中间件** (cu.k 这种要 x-salt) body 是密文/解不了 → jq 失败 → 跳过
+#     (sc-api.sh 不实现 x-salt + AES-GCM, 用不了加密中间件, 只能用明文 panel)
+#   - nginx 真挡的 404 (body 是 HTML 无 .data) → 跳过
+#   - DNS 失败 (body 空) → 跳过
+#
+#   $1 = oss_urls        (逗号分隔, 可空)
+#   $2 = api_endpoints   (逗号分隔, 烧死中间件)
+#   $3 = panel_endpoints (逗号分隔, panel 直连 last resort, 可空)
 # stdout: 选定的 API base URL。
 sc_api_resolve_panel() {
     local oss_urls="$1"
-    local fallback="$2"
+    local api_endpoints="$2"
+    local panel_endpoints="$3"
     local oldifs="$IFS"
     # 1. 拉 OSS manifest, 取**全部**端点 (第一个能解析的 manifest 赢)。
     local eps=""
@@ -59,30 +70,25 @@ sc_api_resolve_panel() {
             2>/dev/null)
         [ -n "$eps" ] && break
     done
-    # 2-3. 候选 = OSS-discovered 端点 (按 OSS 里的顺序) + fallback (apiEndpoints);
-    #      **逐个 probe 连通性, 选第一个能连上的** (DNS+TCP+TLS 通即可)。这才是
-    #      关键: OSS 列表里**第一个可能已失效** (如 dbzk.api.97nr.com 解析不了),
-    #      要 probe 出当前活的那个用 —— 跟 Flutter XboardClient._pickEndpoint
-    #      "哪个通用哪个" 一致, 而不是死认列表第一个。
-    local ep
-    for ep in $eps "$fallback"; do
+    # 2. 候选顺序 = OSS-discovered → apiEndpoints → panelEndpoints (逗号转空格)。
+    local api_list panel_list
+    api_list=$(printf '%s' "$api_endpoints" | tr ',' ' ')
+    panel_list=$(printf '%s' "$panel_endpoints" | tr ',' ' ')
+    # 3. 逐个 probe: 拿 body 看是不是 Xboard JSON (有 .data), **不看状态码**。
+    local ep body
+    # shellcheck disable=SC2086
+    for ep in $eps $api_list $panel_list; do
         [ -n "$ep" ] || continue
         ep="${ep%/}"  # 去尾部斜杠
-        # probe **明文 API 是否真能用** (不是光看连得上): GET guest/comm/config
-        # 返 2xx 才算活 (-f 让 HTTP 错误码也当失败)。三种会被跳过:
-        #   ① DNS 解析失败 (如 dbzk.api.97nr.com)
-        #   ② 中间件**要求加密 x-salt**, 对明文路径返 nginx 404 (cu.k 这种)
-        #   ③ panel 直连被 nginx 挡 /api/v1 → 404
-        # 只有**明文转发** (返 200) 的端点被选 —— sc-api.sh 走明文 API, 只能用
-        # 这种。连通 probe 不够 (cu.k 连得上但明文 login 404), 必须 probe 真 API。
-        if curl -fsS --max-time 5 -A "$SC_API_UA" -o /dev/null \
-               "$ep/api/v1/guest/comm/config" 2>/dev/null; then
+        body=$(curl -sS --max-time 5 -A "$SC_API_UA" \
+                   "$ep/api/v1/guest/comm/config" 2>/dev/null)
+        if [ -n "$body" ] && printf '%s' "$body" | jq -e '.data' >/dev/null 2>&1; then
             printf '%s' "$ep"
             return 0
         fi
     done
-    # 4. 一个都没 probe 通, 仍回 fallback (让后续 login 报具体网络错误)。
-    printf '%s' "$fallback"
+    # 4. 一个都没 probe 通, 回 apiEndpoints[0] (让后续 login 报具体网络错误)。
+    printf '%s' "${api_endpoints%%,*}"
 }
 
 # 内部 helper: 跑 curl, 返回 body 跟 status code. body 走 stdout,

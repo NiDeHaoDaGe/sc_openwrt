@@ -47,6 +47,11 @@ PANEL_URL="$(jq -er '.apiEndpoints[0]' "$JSON")"
 # Flutter OssManifestResolver 一致): 运营方换中间件地址只更新 OSS 上的
 # hi.json, 不用重发 .ipk。OSS 全挂才 fallback 到 panel_url (apiEndpoints[0])。
 OSS_URLS="$(jq -er '.ossUrls | join(",")' "$JSON" 2>/dev/null || echo '')"
+# apiEndpoints / panelEndpoints 全部 (逗号分隔) — sc_api_resolve_panel 的候选链
+# (OSS → api → panel)。panel 直连作 last resort: 加密中间件 (要 x-salt) sc-api.sh
+# 明文用不了时, 回落到明文 panel。
+API_ENDPOINTS="$(jq -er '.apiEndpoints | join(",")' "$JSON" 2>/dev/null || echo '')"
+PANEL_ENDPOINTS_CSV="$(jq -er '.panelEndpoints | join(",")' "$JSON" 2>/dev/null || echo '')"
 # phase 1 — global version. phase 3 改读 root VERSION file 或 git tag.
 VERSION="${VERSION:-5.0.0}"
 # RELEASE 每次改完重 build 都 +1, 不然 opkg 看同版本号 (VERSION 还是 5.0.0)
@@ -55,7 +60,9 @@ VERSION="${VERSION:-5.0.0}"
 #   1 = 初版 / 2 = form() 修表单令牌 + sc-api auth_data
 #   3 = overview 页 urltoken nil 崩溃修复 (新版 ucode LuCI 兼容)
 #   4 = sc-api OSS 端点发现 (修烧死 apiEndpoints 失效就登不了)
-RELEASE="${RELEASE:-4}"
+#   5 = probe 改看 body .data 不看状态码 (Xboard 变种 404 也算成功的反扫描坑)
+#       + 候选加 panelEndpoints (加密中间件用不了时回落明文 panel 直连)
+RELEASE="${RELEASE:-5}"
 
 # mihomo binary 命名: GitHub MetaCubeX/mihomo release 用 arch tag.
 # build-linux.yml (sc_linux) v1.19.24 实测过, 我们用同款.
@@ -152,11 +159,20 @@ if ! grep -q '^\toption panel_url ' "$BUILD_DIR/files/sc-station.config"; then
     sed -i "/^\toption station '/a\\
 \toption panel_url '${PANEL_URL}'" "$BUILD_DIR/files/sc-station.config"
 fi
-# oss_urls UCI 字段 — sc-api.sh OSS 端点发现用 (login / refresh 先拉 OSS,
-# 全挂才用 panel_url fallback)。跟 Flutter OssManifestResolver 一致。
+# oss_urls / api_endpoints / panel_endpoints UCI 字段 — sc_api_resolve_panel
+# 的候选链 (OSS → api → panel), 跟 Flutter OssManifestResolver + _pickEndpoint
+# 一致。login / refresh 先拉 OSS + probe 选活端点。
 if ! grep -q '^\toption oss_urls ' "$BUILD_DIR/files/sc-station.config"; then
     sed -i "/^\toption station '/a\\
 \toption oss_urls '${OSS_URLS}'" "$BUILD_DIR/files/sc-station.config"
+fi
+if ! grep -q '^\toption api_endpoints ' "$BUILD_DIR/files/sc-station.config"; then
+    sed -i "/^\toption station '/a\\
+\toption api_endpoints '${API_ENDPOINTS}'" "$BUILD_DIR/files/sc-station.config"
+fi
+if ! grep -q '^\toption panel_endpoints ' "$BUILD_DIR/files/sc-station.config"; then
+    sed -i "/^\toption station '/a\\
+\toption panel_endpoints '${PANEL_ENDPOINTS_CSV}'" "$BUILD_DIR/files/sc-station.config"
 fi
 
 # 复制 mihomo binary 到 package files/ (Makefile Build/Compile 验证 +
