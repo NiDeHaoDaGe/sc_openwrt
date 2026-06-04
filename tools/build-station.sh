@@ -99,7 +99,9 @@ VERSION="${VERSION:-5.0.0}"
 #       /proxies 经 controller action_proxies 中转, 下拉切换 PUT /proxies/<group>)
 #  19 = 刷新节点先停 mihomo 恢复 DNS 再拉 (mihomo 跑着时 dnsmasq 把中间件域名也
 #       fake-ip 劫持 → 本机 curl 拉不到 = 刷新失败), 拉完重启
-RELEASE="${RELEASE:-19}"
+#  20 = 节点选择冷启动恢复 (init service_started 读 UCI selected_node, 找 Selector
+#       group PUT 切回, 否则 mihomo/路由器重启回默认节点)
+RELEASE="${RELEASE:-20}"
 
 # mihomo binary 命名: GitHub MetaCubeX/mihomo release 用 arch tag.
 # build-linux.yml (sc_linux) v1.19.24 实测过, 我们用同款.
