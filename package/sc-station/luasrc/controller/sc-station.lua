@@ -11,29 +11,24 @@ module("luci.controller.sc-station", package.seeall)
 function index()
     local uci = require("luci.model.uci").cursor()
     local brand = uci:get("sc-station", "config", "brand") or "SCloud VPN"
-    local token = uci:get("sc-station", "config", "auth_token") or ""
-    local logged_in = (token ~= "")
 
-    -- 主菜单 entry — 永远显示, alias 走 dispatch (登录/未登录页区分在 dispatch
-    -- 行为里, 不在 menu 里).
+    -- 顶层菜单 → **动态 dispatch** (action_main 每次请求读 auth_token 再 redirect)。
+    -- ⚠️ **绝不能**在 index() 里 `if logged_in then entry(overview) else entry(login)`
+    -- —— index() 的结果被 LuCI 缓存进 /tmp/luci-indexcache, 登录后 auth_token
+    -- 写进 UCI 了但缓存不刷新, "main" 仍指向 login → **登录成功也跳回登录页**
+    -- (这就是"登录后不报错又跳回登录界面"的根因)。
+    -- 改成: 固定注册 login + overview 两个子路由 (不依赖 auth_token, 缓存无害),
+    -- 顶层 call 每次请求动态 redirect 到对的那个。
     entry({"admin", "services", "sc-station"},
-        alias("admin", "services", "sc-station", "main"),
-        brand, 60)
+        call("action_main"), brand, 60)
 
-    -- 主入口: 已登录 → overview, 未登录 → login.
-    if logged_in then
-        entry({"admin", "services", "sc-station", "main"},
-            cbi("sc-station/overview"), _("概览"), 10)
-    else
-        -- ⚠️ login.lua 是 SimpleForm, **必须用 form() 不能用 cbi()** ——
-        -- cbi() 是给 Map (UCI 配置表单) 的, 它用 cbi.htm 模板; SimpleForm
-        -- 要用 simpleform.htm 模板 (form() 才挂对)。两者 CSRF token 字段
-        -- 注入/校验机制不同, 错配会让登录提交报 "表单令牌不匹配 / Form
-        -- token mismatch" (POST token ≠ session authtoken), 请求根本进不到
-        -- m.handle。overview 是 Map 所以下面继续用 cbi() 是对的。
-        entry({"admin", "services", "sc-station", "main"},
-            form("sc-station/login"), _("登录"), 10)
-    end
+    -- ⚠️ login.lua 是 SimpleForm → **必须用 form()** (不能 cbi(), 否则提交报
+    -- "表单令牌不匹配": simpleform.htm 跟 cbi.htm 的 CSRF token 机制不同)。
+    -- overview.lua 是 Map → cbi()。两个都**固定注册**, 不依赖 auth_token。
+    entry({"admin", "services", "sc-station", "login"},
+        form("sc-station/login"), nil)
+    entry({"admin", "services", "sc-station", "overview"},
+        cbi("sc-station/overview"), nil)
 
     -- Logout action — 清 token + 回登录页. POST only 防 CSRF 误触.
     entry({"admin", "services", "sc-station", "logout"},
@@ -53,6 +48,17 @@ function index()
         post(action_start), nil).leaf = true
     entry({"admin", "services", "sc-station", "stop"},
         post(action_stop), nil).leaf = true
+end
+
+-- 顶层动态 dispatch — 每次请求读 auth_token 再 redirect, 绕开 indexcache
+-- (login/overview entry 固定注册不依赖 token, 这里动态选一个)。登录后立刻
+-- 能进 overview 不用清缓存; 登出后立刻回 login。
+function action_main()
+    local uci = require("luci.model.uci").cursor()
+    local token = uci:get("sc-station", "config", "auth_token") or ""
+    local sub = (token ~= "") and "overview" or "login"
+    luci.http.redirect(luci.dispatcher.build_url(
+        "admin", "services", "sc-station", sub))
 end
 
 function do_logout()

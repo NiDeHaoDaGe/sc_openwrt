@@ -65,7 +65,9 @@ VERSION="${VERSION:-5.0.0}"
 #   6 = _sc_api_curl 去 -f (login/订阅实际请求也别被 404 反扫描误杀, 这是
 #       login HTTP failed 真因) + resolve fallback 回第一个候选 (不是死的
 #       apiEndpoints[0]) + 修 login.lua cmd_sub panel nil 崩
-RELEASE="${RELEASE:-6}"
+#   7 = controller 顶层改动态 dispatch (action_main 每次读 auth_token redirect),
+#       修 indexcache 缓存导致"登录成功也跳回登录页"
+RELEASE="${RELEASE:-7}"
 
 # mihomo binary 命名: GitHub MetaCubeX/mihomo release 用 arch tag.
 # build-linux.yml (sc_linux) v1.19.24 实测过, 我们用同款.

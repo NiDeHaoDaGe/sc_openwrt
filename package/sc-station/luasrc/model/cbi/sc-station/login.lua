@@ -116,9 +116,10 @@ function m.handle(self, state, data)
     uci:set("sc-station", "config", "user_email", em)
     uci:commit("sc-station")
 
-    -- redirect 到 overview (重 dispatch 因为现在 logged_in = true).
+    -- redirect 直接到 overview entry (固定注册的子路由, auth_token 已 commit)。
+    -- 不 redirect 回顶层 —— 顶层 action_main 会再读 token 多跳一次, 直接到位。
     luci.http.redirect(luci.dispatcher.build_url(
-        "admin", "services", "sc-station"))
+        "admin", "services", "sc-station", "overview"))
 end
 
 return m
