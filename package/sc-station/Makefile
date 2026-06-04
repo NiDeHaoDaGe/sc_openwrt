@@ -52,8 +52,14 @@ define Package/$(PKG_NAME)
   #                       LuCI 环境会找不到 luci.cbi / simpleform 模板。
   #   kmod-tun         — TUN 透明代理 (mihomo tun.enable + auto-route 自动下
   #                       nftables 规则接管全 LAN 转发, 设备零配置)
+  #   ip-full          — **auto-route 必须**: 它用 `ip rule`/`ip route` 配策略
+  #                       路由, busybox 的 ip 功能不全 (实测 nikki / OpenWrt-
+  #                       mihomo 等成熟透明代理项目都依赖 ip-full; 漏了 auto-route
+  #                       静默失败 → TUN 接口在但不接管流量)
   #   kmod-nft-tproxy  — TPROXY 备选 (当前默认用 TUN, 不强依赖, 留着备用)
-  DEPENDS:=+ca-bundle +curl +jq +luci-base +luci-compat +kmod-tun
+  #   auto-redirect 用 fw4 自带的 nftables nat (redirect TCP), OpenWrt 23.05+
+  #   默认装 firewall4, 不用显式依赖。
+  DEPENDS:=+ca-bundle +curl +jq +luci-base +luci-compat +kmod-tun +ip-full
   PKGARCH:=all
 endef
 

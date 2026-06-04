@@ -71,7 +71,9 @@ VERSION="${VERSION:-5.0.0}"
 #       + 订阅逻辑重写 (取稳定 subscribe token 不取 5 分钟过期 url, clash.meta UA
 #       拉 YAML 存本地缓存, 启动读本地不再拉网络 → 修 403) + TUN 透明代理默认
 #       (auto-route 接管全 LAN 零配置) + 点启动自动 enabled=1 + brand 标题 + 隐藏订阅 URL
-RELEASE="${RELEASE:-8}"
+#   9 = Makefile +ip-full (auto-route 用 ip rule/route 配策略路由, busybox ip
+#       功能不全会静默失败 = TUN 接口在但不接管流量; 调研 OpenClash/nikki 发现)
+RELEASE="${RELEASE:-9}"
 
 # mihomo binary 命名: GitHub MetaCubeX/mihomo release 用 arch tag.
 # build-linux.yml (sc_linux) v1.19.24 实测过, 我们用同款.
