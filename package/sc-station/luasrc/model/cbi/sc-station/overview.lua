@@ -57,11 +57,15 @@ o.cfgvalue = function(self, section)
     if #sub > 60 then short = short .. "..." end
     local refresh_url = luci.dispatcher.build_url(
         "admin", "services", "sc-station", "refresh_subscribe")
+    -- CSRF token 用前端 **L.env.token** (新旧 LuCI 都有的全局 JS 变量)。
+    -- **不要**用 luci.dispatcher.context.urltoken.stok —— 那是旧 Lua LuCI 的
+    -- API, 新版 ucode LuCI 下 context.urltoken 是 nil, 一索引 .stok 就把整个
+    -- overview 页炸掉 (Runtime error)。POST 带 token form 字段 (LuCI dispatcher
+    -- 校验的就是这个字段), 不用 X-CSRF-Token header。
     return '<code>' .. short .. '</code>' ..
         ' <button onclick="fetch(\'' .. refresh_url ..
-        '\',{method:\'POST\',headers:{\'X-CSRF-Token\':\'' ..
-        require("luci.dispatcher").context.urltoken.stok ..
-        '\'}}).then(()=>location.reload())">刷新</button>'
+        '\',{method:\'POST\',headers:{\'Content-Type\':\'application/x-www-form-urlencoded\'},' ..
+        'body:\'token=\'+encodeURIComponent(L.env.token)}).then(()=>location.reload())">刷新</button>'
 end
 o.rawhtml = true
 
@@ -93,9 +97,11 @@ o.cfgvalue = function(self, section)
         "admin", "services", "sc-station", "start")
     local stop_url = luci.dispatcher.build_url(
         "admin", "services", "sc-station", "stop")
-    local stok = require("luci.dispatcher").context.urltoken.stok or ""
 
-    -- 内联 JS 拉 status + 渲染. 简洁起见不引外部 .js 文件.
+    -- 内联 JS 拉 status + 渲染. status 是 GET (call) 不需要 token; start/stop
+    -- 是 POST (post()) 需要 CSRF token —— 用前端 **L.env.token** (新旧 LuCI
+    -- 都有), **不要** luci.dispatcher.context.urltoken.stok (新版 ucode LuCI 下
+    -- 是 nil, 索引即崩页)。POST 带 token form 字段, 不用 X-CSRF-Token header。
     return string.format([[
 <span id="sc_status">加载中…</span>
 <button onclick="scAction('%s')">启动</button>
@@ -108,12 +114,14 @@ function scStatus() {
     }).catch(()=>{document.getElementById('sc_status').textContent='⚠️ 未知';});
 }
 function scAction(url) {
-    fetch(url, {method:'POST', headers:{'X-CSRF-Token':'%s'}})
+    fetch(url, {method:'POST',
+        headers:{'Content-Type':'application/x-www-form-urlencoded'},
+        body:'token='+encodeURIComponent(L.env.token)})
         .then(()=>setTimeout(scStatus, 1500));
 }
 scStatus(); setInterval(scStatus, 5000);
 </script>
-]], start_url, stop_url, status_url, stok)
+]], start_url, stop_url, status_url)
 end
 o.rawhtml = true
 
