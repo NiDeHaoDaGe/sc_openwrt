@@ -137,7 +137,14 @@ VERSION="${VERSION:-5.1.0}"
 #       自启, 不是 UI 启动的)。GET 的 status/proxies 用 `call("action_status")` 字符串
 #       名所以一直正常。修: 5 个 `post(函数)` → `post("函数名")` 跟 call 对齐。这是从
 #       phase 1 就潜伏的 bug, 旧纯 Lua LuCI 容忍函数值、ucode 版必须字符串名才暴露。
-RELEASE="${RELEASE:-6}"
+#   5.1.0-7 = **修按钮点了页面瞬间重载打断 AJAX**。RELEASE 6 修好 POST 后, 客户实测
+#       测延迟"测速中一瞬间没反应, 中断加载反而显示完成"——经典坑: overview 的 5 个
+#       `<button onclick=...>` 都在 CBI 的 <form> 里, 不写 type 默认 type=submit, 一点
+#       就**提交表单→页面重载**, 把正在跑的 fetch 打断 (15s 的 group_delay 必被打断),
+#       按 Esc 中断重载反而让 fetch 跑完显示。修: 5 个 button 全加 `type="button"`
+#       (刷新节点/切换/测延迟/启动/停止), 只跑 onclick 不提交表单。login.lua 的提交
+#       按钮是 SimpleForm 真提交、不动。
+RELEASE="${RELEASE:-7}"
 
 # mihomo binary 命名: GitHub MetaCubeX/mihomo release 用 arch tag.
 # build-linux.yml (sc_linux) v1.19.24 实测过, 我们用同款.

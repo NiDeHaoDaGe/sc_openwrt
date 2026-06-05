@@ -78,7 +78,7 @@ o.cfgvalue = function(self, section)
     -- **不要** luci.dispatcher.context.urltoken.stok (新版 ucode LuCI 下是 nil,
     -- 索引即崩页)。POST 带 token form 字段。
     return status_txt ..
-        ' <button onclick="fetch(\'' .. refresh_url ..
+        ' <button type="button" onclick="fetch(\'' .. refresh_url ..
         '\',{method:\'POST\',headers:{\'Content-Type\':\'application/x-www-form-urlencoded\'},' ..
         'body:\'token=\'+encodeURIComponent(L.env.token)}).then(()=>location.reload())">刷新节点</button>'
 end
@@ -100,8 +100,8 @@ o.cfgvalue = function(self, section)
         "admin", "services", "sc-station", "group_delay")
     return string.format([[
 <select id="sc_node" style="min-width:300px"><option>加载中…</option></select>
-<button onclick="scSelectNode()">切换</button>
-<button onclick="scTestDelay()">测延迟</button>
+<button type="button" onclick="scSelectNode()">切换</button>
+<button type="button" onclick="scTestDelay()">测延迟</button>
 <span id="sc_node_msg" style="margin-left:8px;color:#888"></span>
 <script>
 var SC_GROUP = '', SC_NODES = [], SC_DELAY = {};
@@ -196,8 +196,8 @@ o.cfgvalue = function(self, section)
     -- 是 nil, 索引即崩页)。POST 带 token form 字段, 不用 X-CSRF-Token header。
     return string.format([[
 <span id="sc_status">加载中…</span>
-<button onclick="scAction('%s')">启动</button>
-<button onclick="scAction('%s')">停止</button>
+<button type="button" onclick="scAction('%s')">启动</button>
+<button type="button" onclick="scAction('%s')">停止</button>
 <script>
 function scStatus() {
     fetch('%s').then(r=>r.json()).then(j=>{
