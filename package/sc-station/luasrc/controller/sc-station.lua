@@ -213,15 +213,23 @@ function action_select_node()
     local function jesc(s)
         return (s:gsub("\\", "\\\\"):gsub('"', '\\"'))
     end
+    -- 拿 mihomo 真实 HTTP 码 (成功 204, 节点不在组里/组是 url-test 不可手选 → 4xx)。
+    -- 之前 os.execute 丢结果, PUT 失败也当成功存 UCI → "切了没反应"查不出。
     local cmd = string.format(
-        "curl -s -X PUT --max-time 3 'http://127.0.0.1:%s/proxies/%s' " ..
-        "-d '{\"name\":\"%s\"}' 2>/dev/null",
+        "curl -s -o /dev/null -w '%%{http_code}' -X PUT --max-time 3 " ..
+        "'http://127.0.0.1:%s/proxies/%s' -d '{\"name\":\"%s\"}' 2>/dev/null",
         cport, urlesc(group), jesc(node))
-    os.execute(cmd)
-    uci:set("sc-station", "config", "selected_node", node)
-    uci:commit("sc-station")
+    local handle = io.popen(cmd)
+    local code = (handle:read("*a") or ""):gsub("%s+$", "")
+    handle:close()
+    local ok = (code == "204" or code == "200")
+    if ok then
+        -- 只在真切成功时存 selected_node, 冷启动 restore 才不会 PUT 一个切不动的节点。
+        uci:set("sc-station", "config", "selected_node", node)
+        uci:commit("sc-station")
+    end
     luci.http.prepare_content("application/json")
-    luci.http.write_json({ ok = true })
+    luci.http.write_json({ ok = ok, code = code })
 end
 
 -- 测整组节点延迟 → 代理 mihomo /group/<group>/delay (gstatic 204 测速), 返回

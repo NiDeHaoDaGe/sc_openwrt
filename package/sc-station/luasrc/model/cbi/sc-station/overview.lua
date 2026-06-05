@@ -120,11 +120,20 @@ function scRenderOpts(now) {
 function scLoadNodes() {
     fetch('%s').then(r=>r.json()).then(function(j){
         var proxies = (j && j.proxies) || {};
-        var group = null, gname = '';
-        // 找第一个 Selector 类型的 group 当主选择器 (订阅一般有"节点选择")
+        // 选主节点组: **必须排除 mihomo 内置 GLOBAL** —— Go 把 /proxies 的 key 按
+        // 字母排序输出, "GLOBAL"(ASCII) 排在 emoji/中文组名(如 "🚀 节点选择")前面,
+        // 旧版"取第一个 Selector"永远命中 GLOBAL: 切它 PUT /proxies/GLOBAL 不改真正
+        // 的分流组 → 表现为"切了又弹回自动选择"; 测延迟测的是 GLOBAL 里几十个
+        // DIRECT/REJECT/子组 → 超时/无效。改取**成员最多的非 GLOBAL Selector** =
+        // 真正含全部节点的"节点选择"组; 实在没有别的 Selector 才回退 GLOBAL。
+        var group = null, gname = '', glob = null, gglob = '';
         for (var k in proxies) {
-            if (proxies[k] && proxies[k].type === 'Selector') { group = proxies[k]; gname = k; break; }
+            var p = proxies[k];
+            if (!p || p.type !== 'Selector') continue;
+            if (k === 'GLOBAL') { glob = p; gglob = k; continue; }
+            if (!group || (p.all||[]).length > (group.all||[]).length) { group = p; gname = k; }
         }
+        if (!group && glob) { group = glob; gname = gglob; }
         if (!group) { document.getElementById('sc_node').innerHTML = '<option>无可选节点 (先启动服务)</option>'; return; }
         SC_GROUP = gname; SC_NODES = group.all || [];
         scRenderOpts(group.now);
@@ -140,7 +149,10 @@ function scSelectNode() {
     fetch('%s', {method:'POST',
         headers:{'Content-Type':'application/x-www-form-urlencoded'},
         body:'token='+encodeURIComponent(L.env.token)+'&group='+encodeURIComponent(SC_GROUP)+'&node='+encodeURIComponent(node)})
-        .then(r=>r.json()).then(function(j){ msg.textContent = j.ok ? '✅ 已切到 '+node : '切换失败'; })
+        .then(r=>r.json()).then(function(j){
+            if (j.ok) { msg.textContent = '✅ 已切到 '+node; scLoadNodes(); }  // 重新拉确认 now 真变了 (不再静默回弹)
+            else { msg.textContent = '切换失败 ('+(j.code||'?')+')'; }
+        })
         .catch(function(){ msg.textContent = '切换失败'; });
 }
 function scTestDelay() {

@@ -216,8 +216,20 @@ restore_selected_node() {
     node=$(uci_get selected_node)
     [ -n "$node" ] || return 0
     cport=$(uci_get controller_port); [ -n "$cport" ] || cport=9090
-    group=$(curl -s --max-time 3 "http://127.0.0.1:$cport/proxies" 2>/dev/null | \
-        jq -r '[(.proxies // {}) | to_entries[] | select(.value.type=="Selector") | .key][0] // empty' 2>/dev/null)
+    # **排除 mihomo 内置 GLOBAL** (跟 overview.lua scLoadNodes 同口径): Go 把
+    # /proxies key 按字母排序, "GLOBAL"(Selector) 排在 emoji/中文组名前面, 旧版
+    # "[0]" 永远取到 GLOBAL → restore PUT /proxies/GLOBAL 不改真分流组 → reload 后
+    # 真选择器回落到"自动选择"(url-test, 冷启动可能没健康节点) → 代理的 LAN 设备
+    # 断网 (用户实测: 开启状态下保存并应用后另一台 LAN 机无法联网)。取**成员最多的
+    # 非 GLOBAL Selector** = 真正的"节点选择"组; 没有别的才回退 GLOBAL。
+    group=$(curl -s --max-time 3 "http://127.0.0.1:$cport/proxies" 2>/dev/null | jq -r '
+        (.proxies // {}) as $p |
+        ([ $p | to_entries[]
+           | select(.value.type=="Selector" and .key!="GLOBAL")
+           | {k:.key, n:((.value.all // []) | length)} ]
+         | sort_by(.n) | last | .k)
+        // (if ($p.GLOBAL.type=="Selector") then "GLOBAL" else empty end)' 2>/dev/null)
+    [ "$group" = "null" ] && group=""
     [ -n "$group" ] || return 0
     # group 含中文/空格 → @uri URL 编码进 path; node 进 body JSON。
     curl -s -X PUT --max-time 3 \

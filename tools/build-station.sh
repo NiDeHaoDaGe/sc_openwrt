@@ -116,7 +116,15 @@ VERSION="${VERSION:-5.1.0}"
 #       route_self=0 时本机也被 dnsmasq 全局转发劫持成 fake-ip 而断网 (用户点破)。
 #       去掉 dnsmasq drop-in 那套 (cleanup_dnsmasq 只清旧版残留); mihomo dns listen
 #       0.0.0.0 (让 redirect 的包能到)
-RELEASE="${RELEASE:-4}"
+#   5.1.0-5 = 修**节点选择/冷启动 restore 误命中 mihomo 内置 GLOBAL 组** —— Go 把
+#       /proxies key 按字母排序, "GLOBAL"(Selector) 排在 emoji/中文组名前, 旧版
+#       "取第一个 Selector" 永远命中 GLOBAL: 切节点 PUT /proxies/GLOBAL 不改真分流组
+#       → "切了又弹回自动选择"; 测延迟测 GLOBAL 几十个 DIRECT/REJECT → 无效; reload
+#       (保存并应用) 后 restore 也 PUT GLOBAL → 真选择器回落 url-test 自动选择 (冷启动
+#       可能没健康节点) → 代理的 LAN 设备断网。改取**成员最多的非 GLOBAL Selector**
+#       (overview.lua scLoadNodes + init restore_selected_node 同口径) + select_node
+#       拿 mihomo 真实 http_code 判成败 (失败不存 selected_node, UI 显码)
+RELEASE="${RELEASE:-5}"
 
 # mihomo binary 命名: GitHub MetaCubeX/mihomo release 用 arch tag.
 # build-linux.yml (sc_linux) v1.19.24 实测过, 我们用同款.
