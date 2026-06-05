@@ -120,12 +120,11 @@ function scRenderOpts(now) {
 function scLoadNodes() {
     fetch('%s').then(r=>r.json()).then(function(j){
         var proxies = (j && j.proxies) || {};
-        // 选主节点组: **必须排除 mihomo 内置 GLOBAL** —— Go 把 /proxies 的 key 按
-        // 字母排序输出, "GLOBAL"(ASCII) 排在 emoji/中文组名(如 "🚀 节点选择")前面,
-        // 旧版"取第一个 Selector"永远命中 GLOBAL: 切它 PUT /proxies/GLOBAL 不改真正
-        // 的分流组 → 表现为"切了又弹回自动选择"; 测延迟测的是 GLOBAL 里几十个
-        // DIRECT/REJECT/子组 → 超时/无效。改取**成员最多的非 GLOBAL Selector** =
-        // 真正含全部节点的"节点选择"组; 实在没有别的 Selector 才回退 GLOBAL。
+        // 选主节点组: 取**成员最多的非 GLOBAL Selector** = 真正含全部节点的组
+        // (CucuCloud 实测组名就叫 "CucuCloud", 47 个成员)。排除 mihomo 内置 GLOBAL
+        // 是防御性的 —— 万一某品牌主组名按字母序排在 GLOBAL 之后, "取第一个 Selector"
+        // 会误命中 GLOBAL(49 个 DIRECT/REJECT/子组), 切它 PUT /proxies/GLOBAL 不改真
+        // 分流组。没有别的 Selector 才回退 GLOBAL。
         var group = null, gname = '', glob = null, gglob = '';
         for (var k in proxies) {
             var p = proxies[k];
@@ -135,7 +134,14 @@ function scLoadNodes() {
         }
         if (!group && glob) { group = glob; gname = gglob; }
         if (!group) { document.getElementById('sc_node').innerHTML = '<option>无可选节点 (先启动服务)</option>'; return; }
-        SC_GROUP = gname; SC_NODES = group.all || [];
+        SC_GROUP = gname;
+        // 过滤 Xboard 注入的"订阅信息/广告"假 entry (剩余流量/套餐到期/距离下次重置/
+        // 官网频道等) —— 它们是占位节点不是真出口, 选了连不通 (实测 all[3..5] 就是
+        // "剩余流量：X GB"/"套餐到期：..."). 全被过滤掉则退回不过滤 (防误伤别的品牌)。
+        var all = group.all || [];
+        var INFO_RE = /(剩余流量|套餐|到期|重置|距离下次|过期|有效期|续费|购买|官网|官方|访问网址|备用频道|发布页|频道|群组|telegram|t\.me|expire|traffic)/i;
+        var filtered = all.filter(function(n){ return !INFO_RE.test(n); });
+        SC_NODES = filtered.length ? filtered : all;
         scRenderOpts(group.now);
     }).catch(function(){
         document.getElementById('sc_node').innerHTML = '<option>需先启动服务</option>';
