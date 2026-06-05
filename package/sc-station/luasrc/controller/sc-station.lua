@@ -41,15 +41,21 @@ function index()
     entry({"admin", "services", "sc-station", "status"},
         call("action_status"), nil).leaf = true
 
+    -- ⚠️ **post()/call() 第一个参数必须是方法的「字符串名」, 不能传函数本身**!
+    -- 新版 ucode LuCI (23.05+) 把我们的 Lua action 通过 ucodebridge.lua 桥接,
+    -- 桥用 `lcall.call(modname, method, ...)` 按**名字**调; 传函数值 → method 是
+    -- nil → "attempt to concatenate local 'method' (a nil value)" → 500, 动作根本
+    -- 没执行 (真机实测: start/stop/refresh/select/delay 全 500, 而字符串名的
+    -- status/proxies 正常)。下面全部用字符串名, 跟上面 call("action_status") 对齐。
     -- 刷新订阅 action — POST, 调 sc-api.sh getSubscribe + 写 UCI.
     entry({"admin", "services", "sc-station", "refresh_subscribe"},
-        post(action_refresh_subscribe), nil).leaf = true
+        post("action_refresh_subscribe"), nil).leaf = true
 
     -- 启 / 停 mihomo — POST, 走 /etc/init.d/sc-station.
     entry({"admin", "services", "sc-station", "start"},
-        post(action_start), nil).leaf = true
+        post("action_start"), nil).leaf = true
     entry({"admin", "services", "sc-station", "stop"},
-        post(action_stop), nil).leaf = true
+        post("action_stop"), nil).leaf = true
 
     -- 节点列表 (GET, 代理 mihomo /proxies 给 overview JS) + 切换节点 (POST,
     -- PUT mihomo /proxies/<group>) —— mihomo controller 只 listen 127.0.0.1,
@@ -57,10 +63,10 @@ function index()
     entry({"admin", "services", "sc-station", "proxies"},
         call("action_proxies"), nil).leaf = true
     entry({"admin", "services", "sc-station", "select_node"},
-        post(action_select_node), nil).leaf = true
+        post("action_select_node"), nil).leaf = true
     -- 测整组节点延迟 (POST, 代理 mihomo /group/<group>/delay)。
     entry({"admin", "services", "sc-station", "group_delay"},
-        post(action_group_delay), nil).leaf = true
+        post("action_group_delay"), nil).leaf = true
 end
 
 -- 顶层动态 dispatch — 每次请求读 auth_token 再 redirect, 绕开 indexcache

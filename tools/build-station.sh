@@ -129,7 +129,15 @@ VERSION="${VERSION:-5.1.0}"
 #       官网频道, all[3..5] 实测就是这些, 选了连不通); c) select_node 拿真实
 #       http_code 判成败(失败不存 selected_node, UI 显码); d) 切换成功后自动刷新
 #       下拉确认 now 真变(不再静默"回弹")。
-RELEASE="${RELEASE:-5}"
+#   5.1.0-6 = **修所有 POST 按钮 500 (start/stop/refresh/select_node/group_delay)**。
+#       真机 500 报错锁定 `ucodebridge.lua:46: attempt to concatenate 'method' (nil)`:
+#       新版 ucode LuCI(23.05+) 把 Lua action 经 ucodebridge 按**字符串名**桥接
+#       (lcall.call(modname, method, ...)), 而这些 entry 写成 `post(action_xxx)`
+#       传的是**函数值**不是名 → method=nil → 500, 动作根本没执行 (服务在跑是开机
+#       自启, 不是 UI 启动的)。GET 的 status/proxies 用 `call("action_status")` 字符串
+#       名所以一直正常。修: 5 个 `post(函数)` → `post("函数名")` 跟 call 对齐。这是从
+#       phase 1 就潜伏的 bug, 旧纯 Lua LuCI 容忍函数值、ucode 版必须字符串名才暴露。
+RELEASE="${RELEASE:-6}"
 
 # mihomo binary 命名: GitHub MetaCubeX/mihomo release 用 arch tag.
 # build-linux.yml (sc_linux) v1.19.24 实测过, 我们用同款.
