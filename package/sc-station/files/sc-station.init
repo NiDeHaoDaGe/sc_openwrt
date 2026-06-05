@@ -101,7 +101,7 @@ profile:
 # === DNS (fake-ip 透明代理核心, 对齐 OpenClash) ===
 dns:
   enable: true
-  listen: 127.0.0.1:$DNS_PORT
+  listen: 0.0.0.0:$DNS_PORT
   ipv6: false
   enhanced-mode: fake-ip
   fake-ip-range: 198.18.0.0/16
@@ -156,6 +156,7 @@ cleanup_rules() {
     ip -6 rule del fwmark $FWMARK lookup $RT_TABLE pref $RT_PREF 2>/dev/null
     while ip -6 rule del pref $RT_PREF 2>/dev/null; do :; done
     ip -6 route flush table $RT_TABLE 2>/dev/null
+    cleanup_dnsmasq                            # 清旧版 dnsmasq drop-in 残留 (升级兼容)
 }
 
 # 策略路由: 被打了 fwmark 的包查 table, 命中 local default → 投递本机 tproxy。
@@ -192,30 +193,16 @@ setup_output_chain() {
     nft add rule inet sc_station output meta l4proto udp meta mark set 0x162 accept 2>/dev/null
 }
 
-# dnsmasq 全量转发给 mihomo DNS + 关 rebind 保护 (fake-ip 198.18/16 是保留地址,
-# 默认会被 dnsmasq 当 DNS rebind 攻击丢弃 → 解析空)。
-setup_dnsmasq() {
-    mkdir -p /tmp/dnsmasq.d
-    # drop-in **只放 no-resolv + server** —— `cache-size` 不能放 drop-in: OpenWrt
-    # dnsmasq 主配置 (UCI cachesize) 已有, drop-in 再写一遍 dnsmasq 报 "illegal
-    # repeated keyword" **整个起不来 = 全屋 DNS 挂** (真机实测 line 3)。cache-size
-    # + rebind 走 UCI 统一管理。
-    cat > "$SC_DNSMASQ" <<EOF
-no-resolv
-server=127.0.0.1#$DNS_PORT
-EOF
-    # fake-ip 不能被 dnsmasq 缓存 (cachesize=0); fake-ip 198.18/16 是保留地址,
-    # 关 rebind 保护否则被 dnsmasq 当 DNS rebind 攻击丢弃 (解析空)。
-    uci set dhcp.@dnsmasq[0].cachesize='0'
-    uci set dhcp.@dnsmasq[0].rebind_protection='0'
-    uci commit dhcp
-    /etc/init.d/dnsmasq restart 2>/dev/null
-}
-
-restore_dnsmasq() {
+# **DNS 劫持改用 nft 重定向, 不再动 dnsmasq** —— 旧版 (5.1.0-2 及之前) 用 dnsmasq
+# drop-in (server=mihomo) 全局转发, 会把**本机 DNS 也劫持**到 mihomo, route_self=0
+# 本机不走代理却拿 fake-ip → 本机断网 (用户实测点破)。新版改 tproxy.nft 的 dns_nat
+# 链只重定向 **LAN 设备** (prerouting) 的 53 → mihomo, 本机 DNS (output) 走 dnsmasq
+# 真实上游不受影响。这个函数只负责**清掉旧版残留** (升级兼容), 幂等。
+cleanup_dnsmasq() {
+    [ -f "$SC_DNSMASQ" ] || [ -n "$(uci -q get dhcp.@dnsmasq[0].server)" ] || return 0
     rm -f "$SC_DNSMASQ"
-    # 恢复 dnsmasq 默认 (删我们的 cachesize=0, 恢复 rebind 保护)
     uci -q delete dhcp.@dnsmasq[0].cachesize
+    uci -q delete dhcp.@dnsmasq[0].server
     uci set dhcp.@dnsmasq[0].rebind_protection='1'
     uci commit dhcp
     /etc/init.d/dnsmasq restart 2>/dev/null
@@ -247,8 +234,7 @@ start_service() {
         # **enabled=0 时强制清理** —— LuCI 关"启用"开关触发 reload, procd 停了
         # mihomo instance 但**不调 stop_service**, 导致 nft/ip rule 残留 → LAN
         # 流量被死规则抓去 tproxy 到已停的 mihomo → 全断网 (真机实测: 关闭后 nft/
-        # iprule 还在、客户端 DNS timeout)。这里补一刀清理。
-        restore_dnsmasq
+        # iprule 还在、客户端 DNS timeout)。这里补一刀清理 (含 cleanup_dnsmasq)。
         cleanup_rules
         return 0
     }
@@ -312,13 +298,11 @@ service_started() {
     setup_bypass                           # 填 LAN bypass 白名单 element
     setup_output_chain                     # route_self 开时加本机 output 链
     setup_iproute                          # 装策略路由
-    setup_dnsmasq                          # 配 dnsmasq (最后做, DNS 永远最后开)
     restore_selected_node                  # 切回用户上次选的节点 (冷启动恢复)
 }
 
 stop_service() {
-    # 反序: 先恢复 dnsmasq (让 LAN 立刻能解析), 再清 nft + ip rule (幂等)。
-    restore_dnsmasq
+    # 清 nft + ip rule (cleanup_rules 末尾含 cleanup_dnsmasq 清旧版 drop-in 残留)。
     cleanup_rules
     # procd 随后自动 kill mihomo (USE_PROCD)。
 }
@@ -327,7 +311,6 @@ stop_service() {
 # 时, procd 直接停 mihomo instance、不走 stop_service, 这个钩子补上清理 nft/
 # ip rule/dnsmasq, 避免死规则抓流量导致 LAN 断网。
 service_stopped() {
-    restore_dnsmasq
     cleanup_rules
 }
 

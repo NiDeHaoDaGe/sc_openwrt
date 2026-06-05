@@ -111,7 +111,12 @@ VERSION="${VERSION:-5.1.0}"
 #   5.1.0-3 = 修关"启用"开关后 LAN 全断网真 bug: LuCI reload 时 procd 停 mihomo 但
 #       不调 stop_service → nft/ip rule 残留, 流量被死规则抓去 tproxy 到没了的 mihomo
 #       → 断网。修: start_service enabled=0 时强制 cleanup + 加 service_stopped 钩子兜底
-RELEASE="${RELEASE:-3}"
+#   5.1.0-4 = DNS 劫持改用 **nft 重定向** (dns_nat 链只劫持 LAN 设备 53→mihomo,
+#       本机 DNS 是 output 流量不经 prerouting、走 dnsmasq 真实上游不动) — 修
+#       route_self=0 时本机也被 dnsmasq 全局转发劫持成 fake-ip 而断网 (用户点破)。
+#       去掉 dnsmasq drop-in 那套 (cleanup_dnsmasq 只清旧版残留); mihomo dns listen
+#       0.0.0.0 (让 redirect 的包能到)
+RELEASE="${RELEASE:-4}"
 
 # mihomo binary 命名: GitHub MetaCubeX/mihomo release 用 arch tag.
 # build-linux.yml (sc_linux) v1.19.24 实测过, 我们用同款.

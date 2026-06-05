@@ -88,15 +88,19 @@ table inet sc_station {
         meta l4proto udp meta mark set 0x162 tproxy ip6 to [::1]:7893 accept
     }
 
-    # ===== bypass 设备的 DNS 走真实 DNS (绕过 fake-ip) =====
-    # **关键修复**: bypass 设备的流量直连了 (prerouting accept), 但它的 DNS 还是
-    # 发给路由器 dnsmasq → mihomo → 返回 fake-ip(198.18.x.x)。bypass 设备直连
-    # 假地址 198.18.x.x → 无处可路由 → **断网(连国内域名也断)**。所以把 bypass
-    # 设备的 53 端口 DNAT 到真实公共 DNS, 绕开 dnsmasq/mihomo 的 fake-ip。
-    # (空 set 时这两条不命中, 无影响。)
-    chain dns_bypass {
+    # ===== DNS 重定向 (只针对 LAN 设备, 本机 DNS 不碰) =====
+    # **核心设计**: 把 **LAN 设备**(经 prerouting 的转发/入站流量)的 53 端口
+    # 重定向到 mihomo DNS(1053, fake-ip)。**本机自己的 DNS 查询是 output 流量,
+    # 不经 prerouting, 所以走 dnsmasq 的真实上游, 完全不受影响** —— 这样
+    # route_self=0 时本机彻底正常(直连 + 真实 DNS), 不会因 DNS 被劫持而断网。
+    # 关闭服务时这条链随 nft table 一起删, 不用动 dnsmasq。
+    chain dns_nat {
         type nat hook prerouting priority dstnat; policy accept;
+        # bypass 白名单设备的 DNS → 真实公共 DNS (直连设备拿真实 IP, 优先于下面)
         ip saddr @lan_bypass4 udp dport 53 dnat ip to 223.5.5.5:53
         ip saddr @lan_bypass4 tcp dport 53 dnat ip to 223.5.5.5:53
+        # 其余 LAN 设备的 DNS → mihomo(fake-ip)。本机 output 不经此链, 走真实。
+        meta l4proto udp udp dport 53 redirect to :1053
+        meta l4proto tcp tcp dport 53 redirect to :1053
     }
 }
