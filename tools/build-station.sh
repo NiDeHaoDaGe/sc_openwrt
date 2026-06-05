@@ -297,9 +297,31 @@ cd "$SDK_WORK"
 mkdir -p package/sc-station-stage
 cp -r "$BUILD_DIR/." package/sc-station-stage/
 
-# 拉所有 feeds (luci-base / luci-mod-admin-full 等是 luci feed).
+# 拉所有 feeds (luci-base / luci-compat 是我们 DEPENDS 的 luci feed)。
+# **feeds update 带重试 + 硬保证 luci feed 存在** —— git.openwrt.org 偶发慢,
+# luci.git 仓库大 (几百 MB) 比 routing/telephony 更容易 clone timeout 失败;
+# 而 `feeds update -a` **吞掉单个 feed 失败照样 return 0**, 后续 feeds install /
+# make 才报 "find: 'feeds/luci': No such file" 整个崩 (sc-station 依赖
+# luci-base + luci-compat)。observed CI: routing/telephony 成功但 luci 缺。
 echo "[sdk] feeds update + install"
-./scripts/feeds update -a
+for i in 1 2 3; do
+    ./scripts/feeds update -a && break
+    echo "[sdk] feeds update -a 第 $i 次失败, 5s 后重试"
+    sleep 5
+done
+# update -a 即使 luci clone 失败也可能 return 0 → 显式检查目录, 缺则单独硬拉。
+if [ ! -d feeds/luci ]; then
+    echo "[sdk] luci feed 缺失, 单独重试拉取 (最多 3 次)"
+    for i in 1 2 3; do
+        ./scripts/feeds update luci && [ -d feeds/luci ] && break
+        echo "[sdk] feeds update luci 第 $i 次失败, 5s 后重试"
+        sleep 5
+    done
+fi
+if [ ! -d feeds/luci ]; then
+    echo "ERROR: luci feed 拉取失败 (git.openwrt.org 不可达?) — sc-station 依赖 luci-base/luci-compat, 无法继续" >&2
+    exit 1
+fi
 ./scripts/feeds install -a
 
 # defconfig 用 SDK 自带 .config (针对这个 target build 好的最小集),
