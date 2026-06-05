@@ -39,7 +39,7 @@ o.rawhtml = true
 
 -- 启用开关 — 跟 sc-station.init 联动.
 o = s:option(Flag, "enabled", "启用",
-    "关闭后 mihomo 退出 (无需卸载). 重新启用记得点 '保存并应用'.")
+    "重新启用记得点 '保存并应用'.")
 o.rmempty = false
 o.default = "0"
 
@@ -66,21 +66,44 @@ o.datatype = "macaddr"
 -- getSubscribe 重拉)。
 o = s:option(DummyValue, "_subscription", "节点订阅")
 o.cfgvalue = function(self, section)
-    -- 判断本地 subscribe.yaml 拉好没 (节点缓存), **不看废弃的 subscription_url**
-    -- (改订阅逻辑后只存 subscribe_token + 本地 YAML 文件, 不再存 url)。
+    -- 判断本地 subscribe.yaml 拉好没 (节点缓存)。**登录不再同步拉节点** (会卡死),
+    -- 改成进概览后: 若还没节点 → 自动 AJAX 调 refresh_subscribe 拉一次, 期间显示
+    -- "正在获取节点…", 拉完翻"已获取"; 已有节点则直接显示"已获取"。"刷新节点"按钮
+    -- 手动重拉。不再 location.reload (配合下面延迟 localStorage 持久化)。
     local f = io.open("/etc/sc-station/subscribe.yaml", "r")
     local has_nodes = (f ~= nil)
     if f then f:close() end
     local refresh_url = luci.dispatcher.build_url(
         "admin", "services", "sc-station", "refresh_subscribe")
-    local status_txt = has_nodes and "✅ 已获取" or "⚠️ 未获取 (点刷新节点)"
-    -- CSRF token 用前端 **L.env.token** (新旧 LuCI 都有的全局 JS 变量)。
-    -- **不要** luci.dispatcher.context.urltoken.stok (新版 ucode LuCI 下是 nil,
-    -- 索引即崩页)。POST 带 token form 字段。
-    return status_txt ..
-        ' <button type="button" onclick="fetch(\'' .. refresh_url ..
-        '\',{method:\'POST\',headers:{\'Content-Type\':\'application/x-www-form-urlencoded\'},' ..
-        'body:\'token=\'+encodeURIComponent(L.env.token)}).then(()=>location.reload())">刷新节点</button>'
+    local status_url = luci.dispatcher.build_url(
+        "admin", "services", "sc-station", "status")
+    -- CSRF token 用前端 L.env.token (新旧 LuCI 都有), 不用 context.urltoken.stok。
+    return string.format([[
+<span id="sc_sub">%s</span>
+<button type="button" onclick="scRefreshSub()">刷新节点</button>
+<script>
+var SC_SUB_FETCHING = false;
+function scSubStatus() {
+    fetch('%s').then(r=>r.json()).then(function(j){
+        if (j.has_nodes) { document.getElementById('sc_sub').textContent = '✅ 已获取'; SC_SUB_FETCHING = false; }
+        else if (!SC_SUB_FETCHING) { document.getElementById('sc_sub').textContent = '⚠️ 未获取 (点刷新节点)'; }
+    }).catch(function(){});
+}
+function scRefreshSub() {
+    SC_SUB_FETCHING = true;
+    document.getElementById('sc_sub').textContent = '⏳ 正在获取节点…';
+    fetch('%s', {method:'POST',
+        headers:{'Content-Type':'application/x-www-form-urlencoded'},
+        body:'token='+encodeURIComponent(L.env.token)})
+        .then(function(){ SC_SUB_FETCHING = false; scSubStatus(); if (typeof scLoadNodes === 'function') scLoadNodes(); })
+        .catch(function(){ SC_SUB_FETCHING = false; document.getElementById('sc_sub').textContent = '⚠️ 获取失败 (点刷新节点重试)'; });
+}
+// 登录后第一次进概览, 若后台还没节点 → 自动拉一次 (复用 resolved_panel+token)。
+if (%s) { scRefreshSub(); } else { scSubStatus(); }
+setInterval(scSubStatus, 5000);
+</script>
+]], has_nodes and "✅ 已获取" or "⏳ 正在获取节点…",
+   status_url, refresh_url, has_nodes and "false" or "true")
 end
 o.rawhtml = true
 
@@ -135,6 +158,8 @@ function scLoadNodes() {
         if (!group && glob) { group = glob; gname = gglob; }
         if (!group) { document.getElementById('sc_node').innerHTML = '<option>无可选节点 (先启动服务)</option>'; return; }
         SC_GROUP = gname;
+        // 恢复上次测的延迟 (localStorage 按组存), 刷新页面后仍显示, 不用重测。
+        try { SC_DELAY = JSON.parse(localStorage.getItem('sc_delay_'+SC_GROUP) || '{}') || {}; } catch(e) { SC_DELAY = {}; }
         // 过滤 Xboard 注入的"订阅信息/广告"假 entry (剩余流量/套餐到期/距离下次重置/
         // 官网频道等) —— 它们是占位节点不是真出口, 选了连不通 (实测 all[3..5] 就是
         // "剩余流量：X GB"/"套餐到期：..."). 全被过滤掉则退回不过滤 (防误伤别的品牌)。
@@ -170,6 +195,8 @@ function scTestDelay() {
         body:'token='+encodeURIComponent(L.env.token)+'&group='+encodeURIComponent(SC_GROUP)})
         .then(r=>r.json()).then(function(j){
             SC_DELAY = j || {};
+            // 持久化本次延迟 (按组), 刷新页面后 scLoadNodes 会读回来继续显示。
+            try { localStorage.setItem('sc_delay_'+SC_GROUP, JSON.stringify(SC_DELAY)); } catch(e) {}
             scRenderOpts(document.getElementById('sc_node').value);
             msg.textContent = '✅ 测速完成';
         }).catch(function(){ msg.textContent = '测速失败'; });

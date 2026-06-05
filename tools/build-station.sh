@@ -144,7 +144,16 @@ VERSION="${VERSION:-5.1.0}"
 #       按 Esc 中断重载反而让 fetch 跑完显示。修: 5 个 button 全加 `type="button"`
 #       (刷新节点/切换/测延迟/启动/停止), 只跑 onclick 不提交表单。login.lua 的提交
 #       按钮是 SimpleForm 真提交、不动。
-RELEASE="${RELEASE:-7}"
+#   5.1.0-8 = 登录提速 + UI 体验 (客户反馈):
+#       ① **登录不再卡死**: login.lua 原来同步 io.popen 拉节点 YAML (走中间件慢几秒~
+#          十几秒) 才 redirect → 登录页"卡死无反应"。改成登录只存 token+resolved_panel
+#          立即进 overview; 节点改由 overview 进页面后**自动 AJAX 调 refresh_subscribe**
+#          拉 (复用已存 panel+token, 不再二次 resolve), 页面显示"正在获取节点…"拉完翻
+#          "已获取" (action_status 加 has_nodes 字段供轮询)。subscribe_token 不再存
+#          (本来没人读)。② 去掉"启用"开关的"关闭后 mihomo 退出 (无需卸载)"说明文字。
+#          ③ **测延迟结果 localStorage 持久化** (按组存), 刷新页面后 scLoadNodes 读回
+#          继续显示各节点 ms, 不用重测; 测速完成即存。
+RELEASE="${RELEASE:-8}"
 
 # mihomo binary 命名: GitHub MetaCubeX/mihomo release 用 arch tag.
 # build-linux.yml (sc_linux) v1.19.24 实测过, 我们用同款.

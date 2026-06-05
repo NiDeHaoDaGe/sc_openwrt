@@ -2,11 +2,11 @@
 --
 -- 流程:
 --   1. 用户输 email + password
---   2. 点 "登录" → on_commit 调 sc-api.sh sc_api_login
---   3. 拿到 token → 立刻调 sc_api_get_subscribe 拿 subscribe_url
---   4. 写 UCI auth_token + subscription_url + brand 之类
---   5. 重启 sc-station service 让 mihomo 用新订阅
---   6. redirect 到 overview
+--   2. 点 "登录" → m.handle 调 sc-api.sh resolve_panel + sc_api_login
+--   3. 拿到 token → 存 UCI auth_token + resolved_panel + user_email
+--   4. 立即 redirect 到 overview —— **登录时不拉节点** (拉 YAML 走中间件慢, 同步
+--      拉会让登录页卡死)。节点改由 overview 进页面后自动 AJAX 拉 (refresh_subscribe),
+--      页面显示"正在获取节点…", 拉完翻"已获取"。
 --
 -- 未登录时 controller dispatch 走这一页 (不是 overview).
 
@@ -103,29 +103,14 @@ function m.handle(self, state, data)
         return
     end
 
-    -- 立即拉 mihomo YAML 存本地。**复用 login 验证过的 panel** (不再二次
-    -- resolve, 避免偶发 fallback 到加密 cu.k 导致 "未获取")。sc_api_fetch_to_file:
-    -- getSubscribe 拿稳定 subscribe token → client/subscribe?flag=meta 拉 YAML
-    -- 写 /etc/sc-station/subscribe.yaml。
-    local cmd_fetch = string.format(
-        ". /usr/lib/sc-station/sc-api.sh && " ..
-        "sc_api_set_panel %s && " ..
-        "sc_api_fetch_to_file %s /etc/sc-station/subscribe.yaml 2>&1",
-        shell_escape(panel), shell_escape(token))
-    local h2 = io.popen(cmd_fetch)
-    local sub_token = h2:read("*a") or ""
-    h2:close()
-    sub_token = sub_token:gsub("%s+$", "")
-
-    -- 登录成功了 → **无论拉节点成不成功都存 auth_token + 进 overview** ——
-    -- 拉节点失败不该卡在登录页, 让用户进概览页手动"刷新节点"重试。
-    -- **存 resolved_panel** 供 refresh 复用 (refresh 也不再二次 resolve)。
+    -- 登录成功 → 立即存 auth_token + resolved_panel + email, **登录时不拉节点** ——
+    -- 拉 YAML 走中间件 + Xboard subscribe, 慢时几秒~十几秒, 同步拉会让登录页"卡死
+    -- 无反应"。节点改由 overview 进页面后自动 AJAX 调 refresh_subscribe 拉 (复用已存
+    -- 的 resolved_panel + auth_token, 不再二次 resolve), 页面显示"正在获取节点…" 拉完
+    -- 翻"已获取"。subscribe_token 不再存 (本来就没人读, init 直接读 subscribe.yaml)。
     uci:set("sc-station", "config", "auth_token", token)
     uci:set("sc-station", "config", "resolved_panel", panel)
     uci:set("sc-station", "config", "user_email", em)
-    if sub_token ~= "" and not sub_token:find("sc%-api:") then
-        uci:set("sc-station", "config", "subscribe_token", sub_token)
-    end
     uci:commit("sc-station")
 
     -- redirect 到 overview (固定注册的子路由, auth_token 已 commit)。

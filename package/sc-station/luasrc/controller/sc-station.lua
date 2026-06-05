@@ -102,9 +102,14 @@ function action_status()
     -- (真机实测 ps 有 sccore 但 pgrep -x 空)。controller 端口连通才是主判据。
     local running = (sys.call("curl -s -o /dev/null --max-time 1 http://127.0.0.1:" .. cport .. " 2>/dev/null") == 0) or
                     (sys.call("pgrep -f /usr/bin/sccore >/dev/null 2>&1") == 0)
+    -- has_nodes: subscribe.yaml 拉好没 (overview 轮询它把"正在获取节点…"翻"已获取")。
+    local hf = io.open("/etc/sc-station/subscribe.yaml", "r")
+    local has_nodes = (hf ~= nil)
+    if hf then hf:close() end
     luci.http.prepare_content("application/json")
     luci.http.write_json({
         running = running,
+        has_nodes = has_nodes,
         selected_node = uci:get("sc-station", "config", "selected_node") or "",
         mode = uci:get("sc-station", "config", "mode") or "sidecar",
     })
