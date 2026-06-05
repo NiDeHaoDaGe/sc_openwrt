@@ -1,64 +1,90 @@
 # sc_openwrt
 
-SCloud family VPN plugin for **OpenWRT routers** — mihomo-based 透明代理 +
-LuCI 配置界面,sibling repo of `sc_win` (Windows) / `sc_mac` (macOS) /
-`sc_linux` (Linux desktop) / `sc_android`.
+SCloud family VPN plugin for **OpenWrt routers** — mihomo 透明代理 + LuCI 配置界面。
+sibling repo of `client` (Windows) / `client-macos` / `sc_linux` / `client-android` /
+`sc_win7`。
 
-跟 desktop / mobile client 一致 brand-neutral 架构: 同一 `stations/<slug>/
-station.json` schema, 同一订阅 / 加密协议, 用户在路由器上一次配置, 全
-LAN 内所有设备走代理。
+跟 desktop / mobile client 一致的 brand-neutral 架构: 同一 `stations/<slug>/
+station.json` schema、同一账号体系与订阅协议。用户在路由器上**用账号密码登录一次**,
+全 LAN 内所有设备零配置走代理(透明代理,设备不用设 IP:端口)。
 
 ## Status
 
-**Phase 0** (this commit) — 仓库骨架, design doc, station.json schema,
-CI Docker build stub. 不能装,**先看 docs/roadmap.md 了解 5 phase 计划**。
+**Phase 1–3 完成,Phase 4 实测中** (当前 `VERSION 5.1.0`, `RELEASE 8`)。
+
+已实现并在 CucuCloud VM 上跑通:
+
+* **账号登录拉订阅** — LuCI 页面输桌面端同一组邮箱/密码,自动 OSS 端点发现 →
+  resolve 明文中间件 → 登录 → 拉节点 YAML(`client/subscribe?flag=meta` + UA
+  `clash.meta`)。登录秒进概览,节点在概览页后台 AJAX 拉,显示「正在获取 → 已获取」。
+* **透明代理** — 自建 `table inet sc_station` 的 **nft TPROXY**(tproxy-port 7893,
+  fwmark/table/pref `0x162`,fake-ip `198.18.0.0/16`)+ nft DNS 劫持(只重定向 LAN
+  设备的 53 → mihomo `:1053`,本机 DNS 走真实上游不被污染)。照搬 OpenClash 思路、
+  不用 mihomo 内置 TUN。
+* **节点 / 服务管理** — 节点选择(排除内置 GLOBAL 组、过滤订阅信息假节点)、测延迟
+  (走 mihomo `/group/<g>/delay`,结果 localStorage 持久化)、启停、刷新订阅、冷启动
+  恢复上次选的节点。
+* **分流控制** — LAN 直连白名单(IP / MAC)、「本机也走代理」开关(route_self,加
+  output 链 + routing-mark 防环路)。
+* **配置存储** UCI `/etc/config/sc-station`,升级保留。
 
 ```
 sc_openwrt/
-├── stations/<slug>/                 # 跟 sc_linux/sc_mac 同款 schema
-│   ├── station.json                 # brand / endpoints / sec password
+├── stations/<slug>/                 # 跟各 client 同款 schema
+│   ├── station.json                 # brand / ossUrls / apiEndpoints / panelEndpoints / secPassword
 │   └── icon.png                     # LuCI 菜单图标
-├── package/sc-station/              # OpenWRT .ipk source tree
-│   ├── Makefile                     # OpenWRT package Makefile (核心)
-│   ├── files/                       # /etc/config/sc-station + init.d
-│   ├── luasrc/                      # LuCI Lua: controller + CBI model
-│   └── htdocs/luci-static/          # JS / CSS / 图标
-├── tools/build-station.sh           # 跟 sc_linux 同款风格,出 .ipk
-└── .github/workflows/build.yml      # Docker OpenWRT SDK
+├── package/sc-station/
+│   ├── Makefile                     # OpenWrt package Makefile (build 期 set PKG_*)
+│   ├── files/
+│   │   ├── sc-station.config        # UCI 默认配置
+│   │   ├── sc-station.init          # procd init: 启停 mihomo + 装/撤 nft TPROXY
+│   │   ├── sc-api.sh                # shell 库: OSS 发现 / login / 拉订阅 YAML
+│   │   └── tproxy.nft               # 自建 nft TPROXY + DNS 劫持规则
+│   └── luasrc/
+│       ├── controller/sc-station.lua          # 菜单 + dispatch + AJAX action
+│       └── model/cbi/sc-station/{login,overview}.lua
+├── tools/build-station.sh           # 原生 OpenWrt SDK build,出 .ipk
+└── .github/workflows/build.yml      # 多 arch × 多 station matrix, workflow_dispatch
 ```
 
-## 怎么用 (phase 1 之后)
+## 怎么用
 
 ```
-# LuCI 上传 .ipk:
-浏览器访问路由器 (http://192.168.1.1) → 系统 → 软件包 →
-点 "本地软件包" 选 sc-station-scloud_*.ipk → 安装
+# 1. 装 .ipk (LuCI 软件包页或 opkg)
+浏览器 → 路由器 LuCI → 系统 → 软件包 → 上传 sc-station-<brand>_<ver>_<arch>.ipk → 安装
 
-# 装完 LuCI 菜单出现 "SCloud VPN" (或 "馒头云" 看 station):
-菜单 → 配置 → 粘贴订阅链接 → 启动
+# 2. 登录 + 连接 (全程 web 界面, 不用 SSH)
+LuCI 菜单 → 服务 → <品牌名> → 输桌面/手机端同一组账号密码 → 登录
+  → 概览页自动拉节点 → 点「启用」+「保存并应用」(或「启动」)
+  → LAN 内所有设备零配置科学上网 (透明代理)
 ```
 
-**不需要 SSH**。用户从买路由器到能用,全部在 web 界面完成。
+**透明代理说明**:路由器没有「系统代理」概念,只能透明代理 —— 路由器接管的是 LAN 上
+**别的设备**的流量,设备不用任何设置就走代理。要让某台设备(NAS / IoT / 电视盒子)直连,
+把它的 IP / MAC 填进「直连设备」白名单。
+
+> ⚠️ fake-ip 透明代理下 `ping 域名` **必然不通**(域名被解析成 `198.18.x.x` 假 IP,
+> ICMP 不走 tproxy),但浏览器 / curl 等 TCP 流量正常。测连通请用 curl / 浏览器,或
+> `ping 一个真实 IP`(如 `223.5.5.5`),**别用 `ping 域名` 判断是否断网**。
 
 ## 路线图
 
-详见 [docs/roadmap.md](docs/roadmap.md)。简要:
+详见 [docs/roadmap.md](docs/roadmap.md)。
 
-* **Phase 0** ✅ 仓库骨架 + design + CI stub (this commit)
-* **Phase 1** ⏳ LuCI 主功能: 订阅 / 节点 / 启停 mihomo + procd init
-* **Phase 2** ⏳ 透明代理 (TPROXY / fw_mark) + GFW 分流 + LAN 白名单
-* **Phase 3** ⏳ 多 arch CI matrix (x86_64 / aarch64 / arm-cortex-a9 /
-   mipsel) + .ipk Release
-* **Phase 4** ⏳ 实测 + bug fix + 用户文档
+* **Phase 0** ✅ 仓库骨架 + design doc + CI stub
+* **Phase 1** ✅ LuCI 主功能(账号登录拉订阅 / 节点 / 启停 mihomo + procd init)
+* **Phase 2** ✅ 透明代理(自建 nft TPROXY + fake-ip DNS 劫持)+ LAN 白名单 + route_self
+* **Phase 3** ✅ 原生 OpenWrt SDK 多 arch CI matrix(workflow_dispatch)+ .ipk 产物
+* **Phase 4** ⏳ 实测 + bug fix(进行中,CucuCloud VM 已跑通主链路)+ 用户文档
 
 ## 梨鲜路由器 (Asuswrt-Merlin)
 
-**不在本 repo**。Asus 闭源固件,SDK / 钩子 / hard-code lib 路径完全不同
-(Entware `/opt/` 而不是 OpenWRT `/usr/`,nat-start 等 user scripts 钩子)。
-**先做 OpenWRT phase 1-4 拿真实用户反馈,再起 sc_merlin repo**(2026 Q3
-之后)。
+独立 repo **`sc_merlin`** —— Asus/Merlin 闭源固件,工具链与 OpenWrt 完全不同
+(nvram 而非 UCI、`/jffs/scripts/` user-script 钩子、iptables 而非 nftables、
+Entware `/opt/` 分发、ASUS web UI addon 框架而非 LuCI)。复用本 repo 的 `sc-api.sh`
+登录/订阅逻辑与 station schema,数据平面与 UI 层重做。详见 `sc_merlin/docs/design.md`。
 
 ## License
 
-Same as sibling clients — proprietary (this is the GUI / config layer;
-mihomo 核心 GPL-3.0 我们只调用不修改,沿用 mihomo 的协议)。
+Same as sibling clients — proprietary(这是 GUI / 配置层;mihomo 核心 GPL-3.0
+我们只调用不修改,沿用 mihomo 的协议)。

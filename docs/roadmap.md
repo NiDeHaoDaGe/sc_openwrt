@@ -16,6 +16,17 @@
 | 透明代理 | TPROXY (cgroup-aware) 优先, fw_mark + iptables 兼容老 kernel | TPROXY 是 nftables 现代方案, ipv4+ipv6 都支持, 老 kernel/iptables fallback fw_mark |
 | 配置存储 | UCI (`/etc/config/sc-station`) | OpenWRT 标准, LuCI CBI 直接绑定 UCI, 持久化 + 升级保留 |
 
+## 实测后对 decisions 的修正 (2026-06)
+
+| 原计划 | 实际 | 原因 |
+|---|---|---|
+| CI 用 Docker OpenWRT SDK | **原生 SDK**(下 `openwrt-sdk-23.05.5`, 非 Docker) | CI runner 直接拉 SDK + feeds 更简单; feeds update 需带重试 + 显式查 `feeds/luci`(单 feed clone 失败照返 0) |
+| TPROXY 用 inline nft redirect 示例 | **自建 `table inet sc_station`** 完整 TPROXY + DNS 劫持 | 照搬 OpenClash: 独立表 fw4 reload 冲不掉、start/stop 一句删干净; DNS 只劫 LAN 设备(prerouting), 本机 DNS(output)留真实上游不污染 |
+| dnsmasq forward `*` 到 mihomo | **nft prerouting redirect** LAN :53 → mihomo :1053 | dnsmasq 全局转发会把本机 DNS 也劫成 fake-ip → 本机断网; nft 只劫 LAN 转发流量更干净 |
+| x86_64 用 amd64 / v2 | **amd64-compatible** | 软路由 / VM 的 x86_64 可能没 v3/v2 微架构 → `v3 microarchitecture` 崩; compatible(v1 baseline)最稳 |
+| login 同步拉订阅 | 登录只存 token, **节点改概览页 AJAX 后台拉** | 同步拉 YAML 走中间件慢几秒~十几秒, 登录页会"卡死" |
+| 新版 ucode LuCI 兼容 | 一串坑: SimpleForm 要 `form()` 不能 `cbi()`; CSRF 用 `L.env.token` 不用 `context.urltoken`; `post()` 第一参必须**字符串方法名**不能传函数值(否则 ucodebridge `method=nil` 500); CBI `<button>` 必须 `type="button"`(否则提交表单整页重载打断 AJAX) | 23.05+ 是 ucode LuCI, 旧 Lua CBI 经 luci-compat 桥接, 多处旧写法在桥上是 nil/报错 |
+
 ## Phase 0 — scaffold (this commit) ✓
 
 * `stations/<slug>/station.json` + `icon.png` schema (跟 sc_linux 一致,
@@ -37,7 +48,7 @@
 **Doesn't build yet** — phase 1 才填 mihomo wire-up + LuCI 实际功能.
 这个 commit 只立结构.
 
-## Phase 1 — LuCI 主功能 + 登录式订阅获取
+## Phase 1 — LuCI 主功能 + 登录式订阅获取 ✓
 
 跟桌面 / 手机 client 流程对齐, **用户输账号密码自动拉订阅**, 不让用户
 手动粘贴 OSS URL (用户记不住, UX 差).
@@ -77,7 +88,7 @@ Acceptance: 装 .ipk 在 x86_64 OpenWRT 23.05 VM → LuCI 菜单出现 →
 **输 SCloud 账号密码**登录 (跟桌面端用同一组), 看到节点列表 → 启动 →
 LAN 设备手动设代理 = 路由 IP:7890, 浏览器能访问 google.com.
 
-## Phase 2 — 透明代理 + 分流
+## Phase 2 — 透明代理 + 分流 ✓
 
 * `files/sc-station.init` 加 nftables / iptables hook:
   * 启动时 add TPROXY rule:
@@ -95,7 +106,7 @@ LAN 设备手动设代理 = 路由 IP:7890, 浏览器能访问 google.com.
 Acceptance: LAN 内任意设备 (不设代理) 访问 google.com 都走 VPN, CN IP
 直连不绕道; LAN 白名单设备 (智能音箱 / TV) 不影响, 走 ISP 直连.
 
-## Phase 3 — 多 arch CI + Release
+## Phase 3 — 多 arch CI + Release ✓
 
 * `.github/workflows/build.yml` matrix:
   * `x86_64` (x86/64 — 软路由 / 工控机 / VM)
@@ -110,7 +121,7 @@ Acceptance: LAN 内任意设备 (不设代理) 访问 google.com 都走 VPN, CN 
 Acceptance: GitHub Release 页有 N×M 份 .ipk (N stations × M arches), 用
 户去 Releases 选自己路由器 arch + brand 下来装.
 
-## Phase 4 — 实测 + 用户文档
+## Phase 4 — 实测 + 用户文档 ⏳ (进行中: CucuCloud VM 主链路已跑通)
 
 * x86_64 OpenWRT 23.05 软路由实测 (用 VirtualBox 跑 OpenWRT VM 当软
   路由,LAN 接物理 host)
@@ -127,11 +138,13 @@ Acceptance: GitHub Release 页有 N×M 份 .ipk (N stations × M arches), 用
 Acceptance: 三个不同硬件 + 至少一个用户社区 (V2EX / TG 群) 反馈 "装
 上能用 + 速度对", 标 phase 4 done.
 
-## Phase 5 (deferred) — Asuswrt-Merlin (梨鲜)
+## Phase 5 — Asuswrt-Merlin (梨鲜) → 独立 repo `sc_merlin` (已启动)
 
-完全独立 repo `sc_merlin`,不在本 repo。Asus 闭源 SDK + Entware `/opt/`
-分发 + user-scripts (nat-start / wan-event) 钩子。在 sc_openwrt phase 4
-完工 + 拿到用户反馈之后启动。
+完全独立 repo `sc_merlin`,不在本 repo。Asus/Merlin 闭源固件: nvram 而非 UCI、
+`/jffs/scripts/` user-script(`nat-start` / `services-start` / `firewall-start`)
+钩子、iptables 而非 nftables、Entware `/opt/` 分发、ASUS web UI addon 框架而非
+LuCI。复用本 repo 的 `sc-api.sh` 登录/订阅逻辑 + station schema,数据平面(iptables
+TPROXY)与 UI 层重做。phase 0 设计见 `sc_merlin/docs/design.md`。
 
 预估工作量: 4-6 周 (跟 sc_openwrt 类似但 + Asus 兼容性测试 + 用户群
 overlap 小一些不能直接复用反馈)。
