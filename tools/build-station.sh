@@ -53,7 +53,7 @@ OSS_URLS="$(jq -er '.ossUrls | join(",")' "$JSON" 2>/dev/null || echo '')"
 API_ENDPOINTS="$(jq -er '.apiEndpoints | join(",")' "$JSON" 2>/dev/null || echo '')"
 PANEL_ENDPOINTS_CSV="$(jq -er '.panelEndpoints | join(",")' "$JSON" 2>/dev/null || echo '')"
 # phase 1 — global version. phase 3 改读 root VERSION file 或 git tag.
-VERSION="${VERSION:-5.1.0}"
+VERSION="${VERSION:-5.1.1}"
 # RELEASE 每次改完重 build 都 +1, 不然 opkg 看同版本号 (VERSION 还是 5.0.0)
 # 会拒绝覆盖 ("已是最新"), 用户得 --force-reinstall。bump 后 opkg / LuCI 软件页
 # 正常识别升级。
@@ -153,7 +153,10 @@ VERSION="${VERSION:-5.1.0}"
 #          (本来没人读)。② 去掉"启用"开关的"关闭后 mihomo 退出 (无需卸载)"说明文字。
 #          ③ **测延迟结果 localStorage 持久化** (按组存), 刷新页面后 scLoadNodes 读回
 #          继续显示各节点 ms, 不用重测; 测速完成即存。
-RELEASE="${RELEASE:-8}"
+# === VERSION 5.1.0 → 5.1.1, RELEASE 重置 1 (跟全家桶统一版本号) ===
+#   5.1.1-1 = 统一版本号 5.1.1, sc_openwrt 本身无功能改动 (跟 client/android/mac/
+#       win7/linux 对齐)。opkg 看 5.1.1 > 5.1.0 正常识别升级。
+RELEASE="${RELEASE:-1}"
 
 # mihomo binary 命名: GitHub MetaCubeX/mihomo release 用 arch tag.
 # build-linux.yml (sc_linux) v1.19.24 实测过, 我们用同款.
