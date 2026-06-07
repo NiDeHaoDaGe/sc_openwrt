@@ -176,7 +176,17 @@ VERSION="${VERSION:-5.1.1}"
 #       失败时 result 带上 "sc-api: ..." 真因。**这只是让错误可见, 不是修
 #       登录本身** —— 客户有 jq 还登录失败, 真因要等这版把错误显示出来
 #       (或 SSH 手动跑 sc_api_login 看 stderr) 才能定位。
-RELEASE="${RELEASE:-3}"
+#   5.1.1-4 = **修两个 DNS bug** (2026-06-08, CucuCloud 客户真机日志确诊)。
+#       ① 停服务后 baidu 等国内站打不开: 国内域名走了 fake-ip, LAN 设备缓存
+#          的 198.18.x 假 IP 在停服务 (tproxy 规则删掉) 后没了路由就废 →
+#          打不开。修: fake-ip-filter 加 geosite:cn + geosite:private, 国内
+#          域名解析真实 IP (它们本来就 DIRECT), 停服务后照常能连 (对齐 OpenClash)。
+#       ② 运行时国外 DIRECT 域名 "dns resolve failed: couldn't find ip"
+#          (日志里 microsoft.com 等): nameserver-policy 的 geolocation-!cn
+#          用了 1.1.1.1 / 8.8.8.8 DoH, 在国内被墙 mihomo 直连超时。改用国内
+#          可达的 doh.pub / alidns DoH。
+#       ⚠️ DNS 改动敏感, 必须真机验 (国内站直连 + 国外站走代理 + 停服务不断网)。
+RELEASE="${RELEASE:-4}"
 
 # mihomo binary 命名: GitHub MetaCubeX/mihomo release 用 arch tag.
 # build-linux.yml (sc_linux) v1.19.24 实测过, 我们用同款.

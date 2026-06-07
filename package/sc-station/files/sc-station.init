@@ -107,6 +107,12 @@ dns:
   fake-ip-range: 198.18.0.0/16
   fake-ip-filter-mode: blacklist
   fake-ip-filter:
+    # **国内域名不走 fake-ip, 解析成真实 IP** (对齐 OpenClash)。两个好处:
+    #   ① 停服务后不断网 —— LAN 设备缓存的是真实 IP, 停 mihomo (tproxy 规则
+    #     删掉) 后照样能连 (fake-ip 198.18.x 没了路由就废, baidu 等打不开);
+    #   ② 国内域名本来就 DIRECT, 真实 IP 直连更顺, 不必绕 fake-ip→tproxy。
+    - "geosite:cn"
+    - "geosite:private"
     - "*.lan"
     - "*.local"
     - "+.market.xiaomi.com"
@@ -129,9 +135,14 @@ dns:
     "geosite:cn,private":
       - https://doh.pub/dns-query
       - https://dns.alidns.com/dns-query
+    # **国外域名的 DNS 不能用 1.1.1.1 / 8.8.8.8** —— 这俩 DoH 在国内被墙
+    # (mihomo 直连它们超时), 导致 DIRECT 的国外域名 (规则里 microsoft.com 等)
+    # "dns resolve failed: couldn't find ip"。改用国内可达的 doh.pub / alidns
+    # (DoH 加密, 不被 GFW 污染, 拿到真实 IP)。被代理的国外域名走 fake-ip 由
+    # 节点解析, 不经这里。
     "geosite:geolocation-!cn":
-      - https://1.1.1.1/dns-query
-      - https://8.8.8.8/dns-query
+      - https://doh.pub/dns-query
+      - https://dns.alidns.com/dns-query
 EOF
 
     # route_self 开时加 routing-mark — mihomo 出站流量打 0x163 mark, output 链
