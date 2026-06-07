@@ -74,12 +74,21 @@ function m.handle(self, state, data)
     -- resolve 会偶发 probe 失败 → fallback 到第一个候选(加密 cu.k) → fetch 拿到
     -- 加密响应 grep 不到 proxies → "未获取" (真机间歇复现, 重新登录又好 = 二次
     -- resolve 这次恰好选对 dbzk, **不是"5分钟校验"**)。
+    -- **整条链 `{ ...; } 2>&1` 捕获 stderr** —— sc-api 的错误信息全走
+    -- stderr, 但 io.popen 只抓 stdout。之前只在末尾 printf 上挂 2>&1,
+    -- 失败时 `&&` 链在 printf **之前**就断了 (resolve / login 任一非 0),
+    -- printf 不执行 → stdout 空 → result 空 → UI 永远显示 "登录失败:"
+    -- 后面一片空白, 真因 (sc-api: ... 那行) 全丢了, 没法排错。
+    -- 现在把整组 stderr 并进 stdout:
+    --   成功 → "token\npanel" (成功路径 sc-api 不写 stderr, curl 都 2>/dev/null)
+    --   失败 → "sc-api: login failed: ..." 等错误行 (下面 result:find
+    --          'sc-api:' 认出来, m.message 就带上真因)。
     local cmd_login = string.format(
-        ". /usr/lib/sc-station/sc-api.sh && " ..
+        "{ . /usr/lib/sc-station/sc-api.sh && " ..
         "SC_P=$(sc_api_resolve_panel %s %s %s) && " ..
         "sc_api_set_panel \"$SC_P\" && " ..
         "SC_T=$(sc_api_login %s %s) && " ..
-        "printf '%%s\\n%%s\\n' \"$SC_T\" \"$SC_P\" 2>&1",
+        "printf '%%s\\n%%s\\n' \"$SC_T\" \"$SC_P\" ; } 2>&1",
         shell_escape(oss_urls), shell_escape(api_endpoints),
         shell_escape(panel_endpoints), shell_escape(em), shell_escape(pw))
 

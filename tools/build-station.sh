@@ -169,7 +169,14 @@ VERSION="${VERSION:-5.1.1}"
 #       prerouting 转发, 无 output 链防环路), 所以 kmod-nft-socket 是多余依赖,
 #       去掉省一个 kmod blocker。jq + kmod-nft-tproxy 仍是必需 (jq→jsonfilter
 #       去 jq 依赖另议, 涉及 init 的 /proxies 节点选择复杂查询, 要真机测)。
-RELEASE="${RELEASE:-2}"
+#   5.1.1-3 = **修登录失败错误信息一片空白** (2026-06-07)。login.lua 用
+#       io.popen 跑 sc-api, 只抓 stdout; sc-api 错误走 stderr, 加上 `&&` 链
+#       在 printf 前就断了, 失败时 result 空 → UI 永远 "登录失败:" 后面空白,
+#       真因全丢, 没法排错。改成 `{ 整条链; } 2>&1` 把 stderr 并进 stdout,
+#       失败时 result 带上 "sc-api: ..." 真因。**这只是让错误可见, 不是修
+#       登录本身** —— 客户有 jq 还登录失败, 真因要等这版把错误显示出来
+#       (或 SSH 手动跑 sc_api_login 看 stderr) 才能定位。
+RELEASE="${RELEASE:-3}"
 
 # mihomo binary 命名: GitHub MetaCubeX/mihomo release 用 arch tag.
 # build-linux.yml (sc_linux) v1.19.24 实测过, 我们用同款.
