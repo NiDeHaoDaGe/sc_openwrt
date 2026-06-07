@@ -134,6 +134,29 @@ Acceptance: GitHub Release 页有 N×M 份 .ipk (N stations × M arches), 用
   * 老固件 (OpenWRT 21.02 以前) kernel 不支持 nftables TPROXY → 自动
     fallback iptables-legacy + REDIRECT (功能等价但配置不同)
   * 4/32MB 路由器内存不够 mihomo, 拒装 + 提示用户升级硬件
+  * **SNAPSHOT 固件装包报 "cannot find dependency jq / kmod-nft-tproxy /
+    kmod-nft-socket"** (2026-06-07, 客户 rockchip/armv8 实例)。两个独立症状
+    同一根因 = 依赖拉不到:
+    - *登录失败 (空错误)* = **jq 没装**。sc-api.sh 全靠 jq 解析登录响应
+      (`.data.auth_data`), 没 jq → 取空 → 误报 "登录失败:" (连 `.message`
+      也是 jq 取的 → 错误信息也空)。
+    - *三个依赖 cannot find* = 客户跑 **23.05-SNAPSHOT**, 我们按 **23.05.5
+      stable** SDK 编。snapshot 的 **kmod feed 按内核版本轮换**, 客户装的旧
+      snapshot 内核 (02.21.2024) 对应的 kmod 已从当前镜像删掉 → opkg 拉不到。
+      (ca-bundle/curl/luci-*/ip-full 没报错 = 客户已装过, 不需重拉; 只有未装的
+      jq + 2 kmod 要拉才暴露 feed 失配。)
+    - **不是 arch 问题** —— rockchip/armv8 跟我们编译的 armsr/armv8 同 ABI
+      (`aarch64_generic`), mihomo 也是 arm64, 都对。
+    - **根治 = 让客户刷 OpenWRT 23.05.x stable** (跟我们编译目标一致, stable
+      feed 不轮换, `opkg update && opkg install` 三个依赖都能装上)。留 snapshot
+      的话只能 sysupgrade 到**最新** snapshot 让内核跟 feed 对齐再 opkg。
+    - 代码侧改动 (5.1.1-2): **去掉 kmod-nft-socket 依赖** —— tproxy.nft 实测
+      没用 `socket` 匹配 (只代理 LAN prerouting 转发, 无 output 链防环路),
+      纯属多余依赖, 去掉省一个 kmod blocker。jq + kmod-nft-tproxy 仍必需。
+    - 待办 (要真机测, 别盲发): **jq → jsonfilter/jshn** 去掉 jq 依赖, 让登录
+      不再依赖 jq。难点在 sc-station.init 的 `/proxies` 节点选择查询 (jq
+      `to_entries | max_by` 找成员最多的 Selector + `@uri` 编码), 这段动过会
+      影响 LAN 连通 (有前科), 必须在测试机验过再发。
 
 Acceptance: 三个不同硬件 + 至少一个用户社区 (V2EX / TG 群) 反馈 "装
 上能用 + 速度对", 标 phase 4 done.

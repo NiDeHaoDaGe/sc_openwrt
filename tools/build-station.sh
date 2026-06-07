@@ -156,7 +156,20 @@ VERSION="${VERSION:-5.1.1}"
 # === VERSION 5.1.0 → 5.1.1, RELEASE 重置 1 (跟全家桶统一版本号) ===
 #   5.1.1-1 = 统一版本号 5.1.1, sc_openwrt 本身无功能改动 (跟 client/android/mac/
 #       win7/linux 对齐)。opkg 看 5.1.1 > 5.1.0 正常识别升级。
-RELEASE="${RELEASE:-1}"
+#   5.1.1-2 = **去掉没用的 kmod-nft-socket 依赖** (2026-06-07)。客户
+#       rockchip/armv8 在 23.05-SNAPSHOT 上装包报 "cannot find dependency jq /
+#       kmod-nft-tproxy / kmod-nft-socket" + 登录失败 (空错误)。诊断:
+#       ① 登录失败 = jq 没装 (sc-api.sh 用 jq 解析登录响应 .data.auth_data,
+#          没 jq → 取空 → 误报"登录失败:");
+#       ② 三个依赖装不上 = 客户跑 snapshot, 我们按 23.05.5 stable SDK 编;
+#          snapshot 的 kmod feed 按内核轮换, 旧 snapshot 内核 (02.21.2024) 对应
+#          的 kmod 已从当前镜像删掉 → cannot find。**根治 = 客户刷 23.05.5
+#          stable** (跟我们编译目标一致, feed 不轮换, 三个依赖都能 opkg 装)。
+#       本次代码改动: tproxy.nft 实测**没用** `socket` 匹配 (只代理 LAN
+#       prerouting 转发, 无 output 链防环路), 所以 kmod-nft-socket 是多余依赖,
+#       去掉省一个 kmod blocker。jq + kmod-nft-tproxy 仍是必需 (jq→jsonfilter
+#       去 jq 依赖另议, 涉及 init 的 /proxies 节点选择复杂查询, 要真机测)。
+RELEASE="${RELEASE:-2}"
 
 # mihomo binary 命名: GitHub MetaCubeX/mihomo release 用 arch tag.
 # build-linux.yml (sc_linux) v1.19.24 实测过, 我们用同款.

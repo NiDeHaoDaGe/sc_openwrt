@@ -51,13 +51,21 @@ define Package/$(PKG_NAME)
   #                       overview.lua 用的就是旧 CBI, 不显式依赖它在纯新
   #                       LuCI 环境会找不到 luci.cbi / simpleform 模板。
   #   kmod-nft-tproxy  — **TPROXY 核心** (nft `tproxy` 把 TCP/UDP 投递到 mihomo)
-  #   kmod-nft-socket  — TPROXY socket 匹配 (agent 调研: OpenClash/nikki 都依赖)
   #   ip-full          — 策略路由 `ip rule`/`ip route ... table` 配 fwmark 路由,
   #                       busybox 的 ip 不支持 table/pref (TPROXY 必须)
   #   (用户决策: 完全照搬 OpenClash 的 nft TPROXY, **不再用 mihomo 内置 TUN**,
   #    所以去掉 kmod-tun。dnsmasq 是 OpenWrt 默认 LAN DNS、firewall4 默认装,
   #    都不用显式依赖。)
-  DEPENDS:=+ca-bundle +curl +jq +luci-base +luci-compat +ip-full +kmod-nft-tproxy +kmod-nft-socket
+  #
+  #   **kmod-nft-socket 已去掉** (2026-06-07): tproxy.nft 实际**没用** `socket`
+  #   匹配 —— 我们只代理 LAN 转发 (prerouting hook), 没有 output 链/防环路,
+  #   不需要 `socket transparent` 那套。OpenClash 依赖它是因为它代理路由器
+  #   本机 output 流量。grep 全 files/ 只在注释里出现过 socket, 没有实际规则。
+  #   去掉它省一个 kmod 依赖 —— **kmod 在 snapshot 上最容易 "cannot find
+  #   dependency"** (snapshot kmod feed 按内核版本轮换, 旧内核的 kmod 会从当前
+  #   镜像删掉)。客户 rockchip/armv8 报的 install 错就是它跟 kmod-nft-tproxy
+  #   都拉不到。能少一个是一个。
+  DEPENDS:=+ca-bundle +curl +jq +luci-base +luci-compat +ip-full +kmod-nft-tproxy
   PKGARCH:=all
 endef
 

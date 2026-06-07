@@ -17,7 +17,12 @@
 # 参数 (跟 sc-station.init / mihomo config 严格一致):
 #   tproxy-port = 7893    fwmark = table = 0x162
 #
-# 依赖内核模块: kmod-nft-tproxy (+ fw4 自带的 nat/socket)。
+# 依赖内核模块: **kmod-nft-tproxy** (prerouting 里的 `tproxy` 投递语句)。
+# ⚠️ 本规则集**没有用 `socket` 匹配** —— 只代理 LAN 转发流量 (prerouting hook),
+#    没有 output 链/防环路, 用不到 `socket transparent`。所以**不依赖
+#    kmod-nft-socket** (Makefile DEPENDS 已去掉, 别照 OpenClash 习惯再加回来:
+#    OpenClash 用 socket 是为了代理路由器本机 output)。dns_nat 链的
+#    redirect/dnat 用 fw4 自带的 nat (kmod-nft-nat 默认装), 也不用单列依赖。
 
 table inet sc_station
 delete table inet sc_station
