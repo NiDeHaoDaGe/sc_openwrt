@@ -90,6 +90,14 @@ jobs:
       - name: Install deps
         run: sudo apt-get update && sudo apt-get install -y jq
 
+      # 加密站点 (station.json encryptRequests=true, 如 cucucloud) 要交叉编译
+      # sc-crypto 助手, build-station.sh 没 Go 会硬报错。ubuntu runner 自带 Go
+      # 但显式 setup 更稳 (future-proof + 锁定版本)。明文站点用不到也无害。
+      - name: Set up Go (sc-crypto 加密助手交叉编译)
+        uses: actions/setup-go@v5
+        with:
+          go-version: 'stable'
+
       - name: Build (OpenWRT SDK)
         # 单 (station, arch), 失败让 step exit 非零 → job fail.
         # matrix fail-fast: false 保证其他 job 继续。
