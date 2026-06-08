@@ -58,7 +58,7 @@ PANEL_ENDPOINTS_CSV="$(jq -er '.panelEndpoints | join(",")' "$JSON" 2>/dev/null 
 ENCRYPT_REQUESTS="$(jq -er '.encryptRequests // false' "$JSON" 2>/dev/null || echo false)"
 SEC_PASSWORD="$(jq -er '.secPassword // ""' "$JSON" 2>/dev/null || echo '')"
 # phase 1 — global version. phase 3 改读 root VERSION file 或 git tag.
-VERSION="${VERSION:-5.1.1}"
+VERSION="${VERSION:-5.1.2}"
 # RELEASE 每次改完重 build 都 +1, 不然 opkg 看同版本号 (VERSION 还是 5.0.0)
 # 会拒绝覆盖 ("已是最新"), 用户得 --force-reinstall。bump 后 opkg / LuCI 软件页
 # 正常识别升级。
@@ -209,7 +209,10 @@ VERSION="${VERSION:-5.1.1}"
 #          helper 能解、同 IV 密文字节一致** (verify-before-build)。**真机未验**:
 #          需对 cu.k 设 ENCRYPTED_REQUEST_ONLY=true 后 op 客户端登录/拉节点全通。
 #          明文站点 encrypt_requests=0 不编译 sc-crypto, 行为完全不变。
-RELEASE="${RELEASE:-5}"
+# === VERSION 5.1.1 → 5.1.2, RELEASE 重置 1 (跟全家桶统一版本号) ===
+#   5.1.2-1 = 统一版本号到 5.1.2 (跟 client/android/mac/win7/linux 对齐),
+#       sc_openwrt 本身无功能改动。opkg 看 5.1.2 > 5.1.1 正常识别升级。
+RELEASE="${RELEASE:-1}"
 
 # mihomo binary 命名: GitHub MetaCubeX/mihomo release 用 arch tag.
 # build-linux.yml (sc_linux) v1.19.24 实测过, 我们用同款.
