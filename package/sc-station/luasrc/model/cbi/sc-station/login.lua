@@ -52,6 +52,10 @@ function m.handle(self, state, data)
     local oss_urls = uci:get("sc-station", "config", "oss_urls") or ""
     local api_endpoints = uci:get("sc-station", "config", "api_endpoints") or ""
     local panel_endpoints = uci:get("sc-station", "config", "panel_endpoints") or ""
+    -- 加密支持: encrypt_requests=1 的站点 (cu.k 这种只认 x-salt 的中间件) 给每个
+    -- 请求加 x-salt + 加密 POST body (走 sc-crypto 助手)。明文站点 = "0"。
+    local encrypt_requests = uci:get("sc-station", "config", "encrypt_requests") or "0"
+    local sec_password = uci:get("sc-station", "config", "sec_password") or ""
     -- 旧包没 api_endpoints 字段 → 回落到 panel_url (apiEndpoints[0])。
     if api_endpoints == "" then
         api_endpoints = uci:get("sc-station", "config", "panel_url") or ""
@@ -65,6 +69,15 @@ function m.handle(self, state, data)
     -- 方便 caller 看错误.
     local function shell_escape(s)
         return "'" .. s:gsub("'", "'\\''") .. "'"
+    end
+
+    -- 加密站点: 在 sc-api 链最前面打开加密 (enable_crypto 校验 sc-crypto 助手 +
+    -- 密码后置 SC_API_ENCRYPT=1)。用 && —— 助手缺失 (包没带 sc-crypto, 比如没重
+    -- build) 时链断, 登录直接报 "sc-crypto 不存在", 比静默退明文再被加密中间件
+    -- 404 误导更清楚。明文站点 (encrypt_requests=0) prelude 为空, 行为不变。
+    local crypto_prelude = ""
+    if encrypt_requests == "1" and sec_password ~= "" then
+        crypto_prelude = "sc_api_enable_crypto " .. shell_escape(sec_password) .. " && "
     end
 
     -- OSS 端点发现 + 自动选活端点: resolve 候选 OSS → apiEndpoints →
@@ -85,11 +98,12 @@ function m.handle(self, state, data)
     --          'sc-api:' 认出来, m.message 就带上真因)。
     local cmd_login = string.format(
         "{ . /usr/lib/sc-station/sc-api.sh && " ..
+        "%s" ..  -- crypto_prelude (加密站点 = "sc_api_enable_crypto '<pw>' && ", 明文 = "")
         "SC_P=$(sc_api_resolve_panel %s %s %s) && " ..
         "sc_api_set_panel \"$SC_P\" && " ..
         "SC_T=$(sc_api_login %s %s) && " ..
         "printf '%%s\\n%%s\\n' \"$SC_T\" \"$SC_P\" ; } 2>&1",
-        shell_escape(oss_urls), shell_escape(api_endpoints),
+        crypto_prelude, shell_escape(oss_urls), shell_escape(api_endpoints),
         shell_escape(panel_endpoints), shell_escape(em), shell_escape(pw))
 
     local handle = io.popen(cmd_login)

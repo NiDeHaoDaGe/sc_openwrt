@@ -95,7 +95,7 @@ function scRefreshSub() {
     fetch('%s', {method:'POST',
         headers:{'Content-Type':'application/x-www-form-urlencoded'},
         body:'token='+encodeURIComponent(L.env.token)})
-        .then(function(){ SC_SUB_FETCHING = false; scSubStatus(); if (typeof scLoadNodes === 'function') scLoadNodes(); })
+        .then(function(){ SC_SUB_FETCHING = false; scSubStatus(); if (typeof scLoadNodes === 'function') scLoadNodes(15); })
         .catch(function(){ SC_SUB_FETCHING = false; document.getElementById('sc_sub').textContent = '⚠️ 获取失败 (点刷新节点重试)'; });
 }
 // 登录后第一次进概览, 若后台还没节点 → 自动拉一次 (复用 resolved_panel+token)。
@@ -140,7 +140,10 @@ function scRenderOpts(now) {
         sel.appendChild(op);
     });
 }
-function scLoadNodes() {
+function scLoadNodes(retriesLeft) {
+    // retriesLeft: 刷新节点后 mihomo 后台重启 (start&) 要几秒~十几秒才 ready,
+    // /proxies 这期间是空的。带重试次数轮询, 别一拉到空就放弃显示"无可选节点"。
+    if (retriesLeft === undefined) retriesLeft = 0;
     fetch('%s').then(r=>r.json()).then(function(j){
         var proxies = (j && j.proxies) || {};
         // 选主节点组: 取**成员最多的非 GLOBAL Selector** = 真正含全部节点的组
@@ -156,7 +159,15 @@ function scLoadNodes() {
             if (!group || (p.all||[]).length > (group.all||[]).length) { group = p; gname = k; }
         }
         if (!group && glob) { group = glob; gname = gglob; }
-        if (!group) { document.getElementById('sc_node').innerHTML = '<option>无可选节点 (先启动服务)</option>'; return; }
+        if (!group) {
+            // mihomo 还在重启 → /proxies 暂空。还有重试就 2s 后再拉, 不过早报"无可选"。
+            if (retriesLeft > 0) {
+                document.getElementById('sc_node').innerHTML = '<option>⏳ 正在加载节点 (等内核启动)…</option>';
+                setTimeout(function(){ scLoadNodes(retriesLeft - 1); }, 2000);
+                return;
+            }
+            document.getElementById('sc_node').innerHTML = '<option>无可选节点 (先启动服务)</option>'; return;
+        }
         SC_GROUP = gname;
         // 恢复上次测的延迟 (localStorage 按组存), 刷新页面后仍显示, 不用重测。
         try { SC_DELAY = JSON.parse(localStorage.getItem('sc_delay_'+SC_GROUP) || '{}') || {}; } catch(e) { SC_DELAY = {}; }
@@ -169,6 +180,12 @@ function scLoadNodes() {
         SC_NODES = filtered.length ? filtered : all;
         scRenderOpts(group.now);
     }).catch(function(){
+        // 内核没起 / 中转失败 → 还有重试就再等等 (刷新后重启窗口), 否则提示启动。
+        if (retriesLeft > 0) {
+            document.getElementById('sc_node').innerHTML = '<option>⏳ 正在加载节点 (等内核启动)…</option>';
+            setTimeout(function(){ scLoadNodes(retriesLeft - 1); }, 2000);
+            return;
+        }
         document.getElementById('sc_node').innerHTML = '<option>需先启动服务</option>';
     });
 }

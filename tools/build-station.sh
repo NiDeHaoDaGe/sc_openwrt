@@ -52,6 +52,11 @@ OSS_URLS="$(jq -er '.ossUrls | join(",")' "$JSON" 2>/dev/null || echo '')"
 # 明文用不了时, 回落到明文 panel。
 API_ENDPOINTS="$(jq -er '.apiEndpoints | join(",")' "$JSON" 2>/dev/null || echo '')"
 PANEL_ENDPOINTS_CSV="$(jq -er '.panelEndpoints | join(",")' "$JSON" 2>/dev/null || echo '')"
+# 加密支持 (cu.k 这种只认 x-salt 的反扫描中间件): station.json encryptRequests=true
+# 的站点烧 sec_password + encrypt_requests=1 进 UCI, 并交叉编译 sc-crypto 助手。
+# 明文站点 encryptRequests 不设/false → encrypt_requests=0, 不编译助手。
+ENCRYPT_REQUESTS="$(jq -er '.encryptRequests // false' "$JSON" 2>/dev/null || echo false)"
+SEC_PASSWORD="$(jq -er '.secPassword // ""' "$JSON" 2>/dev/null || echo '')"
 # phase 1 — global version. phase 3 改读 root VERSION file 或 git tag.
 VERSION="${VERSION:-5.1.1}"
 # RELEASE 每次改完重 build 都 +1, 不然 opkg 看同版本号 (VERSION 还是 5.0.0)
@@ -186,7 +191,25 @@ VERSION="${VERSION:-5.1.1}"
 #          用了 1.1.1.1 / 8.8.8.8 DoH, 在国内被墙 mihomo 直连超时。改用国内
 #          可达的 doh.pub / alidns DoH。
 #       ⚠️ DNS 改动敏感, 必须真机验 (国内站直连 + 国外站走代理 + 停服务不断网)。
-RELEASE="${RELEASE:-4}"
+#   5.1.1-5 = **两件** (2026-06-08):
+#       ① 节点选择器刷新后自动出现 (overview scLoadNodes 加重试轮询)。刷新节点
+#          后 mihomo 后台重启 (start&) 要几秒~十几秒, /proxies 这期间空, 之前
+#          scLoadNodes 拉一次空就显示"无可选节点"要用户手动刷新页面。改成刷新成功
+#          后 scLoadNodes(15) 轮询 (2s 一次, 最多 30s), 等内核起来自动填充节点。
+#       ② **加密请求支持** (cu.k 这种 ENCRYPTED_REQUEST_ONLY=true 的反扫描中间件):
+#          新增 Go 小工具 sc-crypto (tools/sc-crypto, 纯 stdlib PBKDF2 内联 +
+#          AES-128-GCM, 跟 middleware/client 同套 key=PBKDF2(pw,pw,10000,16))。
+#          按 arch 交叉编译静态二进制 (跟 mihomo 一样, 只为 encryptRequests=true
+#          站点编), Makefile 条件 install /usr/bin/sc-crypto。sc-api.sh 加密路径:
+#          每个请求带 x-salt (随机 IV), POST body AES-128-GCM 加密, 真实 path,
+#          query 明文 (中间件容忍), 不发 x-encrypt-response → 响应明文照旧解析。
+#          login.lua / controller(refresh) 读 UCI encrypt_requests=1 时调
+#          sc_api_enable_crypto。build 烧 sec_password + encrypt_requests 进 UCI。
+#          **crypto 已本地双向验证: helper 加密 middleware 能解、middleware 加密
+#          helper 能解、同 IV 密文字节一致** (verify-before-build)。**真机未验**:
+#          需对 cu.k 设 ENCRYPTED_REQUEST_ONLY=true 后 op 客户端登录/拉节点全通。
+#          明文站点 encrypt_requests=0 不编译 sc-crypto, 行为完全不变。
+RELEASE="${RELEASE:-5}"
 
 # mihomo binary 命名: GitHub MetaCubeX/mihomo release 用 arch tag.
 # build-linux.yml (sc_linux) v1.19.24 实测过, 我们用同款.
@@ -302,6 +325,18 @@ if ! grep -q '^\toption panel_endpoints ' "$BUILD_DIR/files/sc-station.config"; 
     sed -i "/^\toption station '/a\\
 \toption panel_endpoints '${PANEL_ENDPOINTS_CSV}'" "$BUILD_DIR/files/sc-station.config"
 fi
+# sec_password + encrypt_requests — 加密中间件 (cu.k) 用。encrypt_requests=1 时
+# login.lua / controller 调 sc_api_enable_crypto, sc-api.sh 给每个请求加 x-salt +
+# 加密 POST body。明文站点 encrypt_requests=0, sec_password 可空, 行为不变。
+ENCRYPT_FLAG=0; [ "$ENCRYPT_REQUESTS" = "true" ] && ENCRYPT_FLAG=1
+if ! grep -q '^\toption sec_password ' "$BUILD_DIR/files/sc-station.config"; then
+    sed -i "/^\toption station '/a\\
+\toption sec_password '${SEC_PASSWORD}'" "$BUILD_DIR/files/sc-station.config"
+fi
+if ! grep -q '^\toption encrypt_requests ' "$BUILD_DIR/files/sc-station.config"; then
+    sed -i "/^\toption station '/a\\
+\toption encrypt_requests '${ENCRYPT_FLAG}'" "$BUILD_DIR/files/sc-station.config"
+fi
 
 # 复制 mihomo binary 到 package files/ (Makefile Build/Compile 验证 +
 # install copy 到 /usr/bin/sccore).
@@ -323,6 +358,37 @@ for gf in geoip.dat geosite.dat; do
     fi
     cp "$GF_CACHE" "$BUILD_DIR/files/geodata/$gf"
 done
+
+# ---- Build sc-crypto helper (加密站点用) ----------------------------------
+# encryptRequests=true 的站点 (cu.k 这种只认 x-salt 的中间件) 需要 sc-crypto 做
+# PBKDF2 + AES-128-GCM (busybox openssl 不带 GCM CLI, 纯 shell 实现 PBKDF2 不现实)。
+# 跟 mihomo 一样按 arch 交叉编译**静态** Go 二进制 (CGO 关 → musl 上能跑), Makefile
+# 条件 install 到 /usr/bin/sc-crypto。明文站点不编译 (Makefile wildcard 跳过)。
+# 纯 stdlib (PBKDF2 内联), go build 不下载任何 module。
+rm -f "$BUILD_DIR/files/sc-crypto"
+if [ "$ENCRYPT_REQUESTS" = "true" ]; then
+    command -v go >/dev/null 2>&1 || {
+        echo "ERROR: 站点 $STATION 要加密 (encryptRequests=true) 但本机没装 Go," >&2
+        echo "       无法编译 sc-crypto 加密助手。装 Go (apt install golang-go) 后重 build。" >&2
+        exit 1
+    }
+    # OpenWRT arch → Go GOARCH/GOARM/GOMIPS。
+    case "$ARCH" in
+        x86_64)            CRYPTO_GOARCH=amd64;  CRYPTO_GOARM=''; CRYPTO_GOMIPS='' ;;
+        aarch64_*)         CRYPTO_GOARCH=arm64;  CRYPTO_GOARM=''; CRYPTO_GOMIPS='' ;;
+        arm_cortex-a9_neon|arm_cortex-a15_neon-vfpv4|arm_cortex-a7_neon-vfpv4|arm_cortex-a7)
+                           CRYPTO_GOARCH=arm;    CRYPTO_GOARM=7;  CRYPTO_GOMIPS='' ;;
+        mipsel_24kc)       CRYPTO_GOARCH=mipsle; CRYPTO_GOARM=''; CRYPTO_GOMIPS=softfloat ;;
+        mips_24kc)         CRYPTO_GOARCH=mips;   CRYPTO_GOARM=''; CRYPTO_GOMIPS=softfloat ;;
+        *) echo "未知 arch $ARCH — 加 CRYPTO_GOARCH mapping 到 build-station.sh sc-crypto 段" >&2; exit 1 ;;
+    esac
+    echo "[sc-crypto] cross-compile GOARCH=$CRYPTO_GOARCH${CRYPTO_GOARM:+ GOARM=$CRYPTO_GOARM}${CRYPTO_GOMIPS:+ GOMIPS=$CRYPTO_GOMIPS}"
+    ( cd "$REPO_ROOT/tools/sc-crypto" && \
+      CGO_ENABLED=0 GOOS=linux GOARCH="$CRYPTO_GOARCH" GOARM="$CRYPTO_GOARM" GOMIPS="$CRYPTO_GOMIPS" \
+        go build -trimpath -ldflags="-s -w" -o "$BUILD_DIR/files/sc-crypto" . )
+    chmod +x "$BUILD_DIR/files/sc-crypto"
+    echo "[sc-crypto] built ($(stat -c '%s' "$BUILD_DIR/files/sc-crypto" 2>/dev/null || echo '?') bytes)"
+fi
 
 # ---- Native SDK build (no Docker) -----------------------------------------
 # 之前 phase 1 试用 openwrtorg/sdk Docker image — 实际 image 不可靠

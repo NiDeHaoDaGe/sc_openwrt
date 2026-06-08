@@ -132,20 +132,30 @@ function action_refresh_subscribe()
     -- resolve, 避免偶发 fallback 到加密 cu.k → 刷新失败 = "刷新节点无用"); 没存
     -- 过才回退 OSS 发现 + probe。fetch_to_file: getSubscribe 拿稳定 token →
     -- client/subscribe?flag=meta + UA clash.meta + 写 subscribe.yaml。
+    -- 加密站点 (encrypt_requests=1): 刷新订阅的 fetch (getSubscribe + 拉 YAML)
+    -- 也要带 x-salt + 加密, 在 sc-api 链最前打开加密。明文站点 prelude 为空。
+    local encrypt_requests = uci:get("sc-station", "config", "encrypt_requests") or "0"
+    local sec_password = uci:get("sc-station", "config", "sec_password") or ""
+    local crypto_prelude = ""
+    if encrypt_requests == "1" and sec_password ~= "" then
+        crypto_prelude = "sc_api_enable_crypto '" .. sec_password:gsub("'", "'\\''") .. "' && "
+    end
     local rpanel = uci:get("sc-station", "config", "resolved_panel") or ""
     local cmd
     if rpanel ~= "" then
         cmd = string.format(
             ". /usr/lib/sc-station/sc-api.sh && " ..
+            "%s" ..
             "sc_api_set_panel '%s' && " ..
             "sc_api_fetch_to_file '%s' /etc/sc-station/subscribe.yaml 2>/dev/null",
-            rpanel:gsub("'", "'\\''"), token:gsub("'", "'\\''"))
+            crypto_prelude, rpanel:gsub("'", "'\\''"), token:gsub("'", "'\\''"))
     else
         cmd = string.format(
             ". /usr/lib/sc-station/sc-api.sh && " ..
+            "%s" ..
             "sc_api_set_panel \"$(sc_api_resolve_panel '%s' '%s' '%s')\" && " ..
             "sc_api_fetch_to_file '%s' /etc/sc-station/subscribe.yaml 2>/dev/null",
-            oss_urls:gsub("'", "'\\''"), api_endpoints:gsub("'", "'\\''"),
+            crypto_prelude, oss_urls:gsub("'", "'\\''"), api_endpoints:gsub("'", "'\\''"),
             panel_endpoints:gsub("'", "'\\''"), token:gsub("'", "'\\''"))
     end
     -- **先停 mihomo (恢复 dnsmasq DNS)** —— mihomo 跑着时中间件域名被 fake-ip

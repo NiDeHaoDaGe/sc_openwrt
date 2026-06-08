@@ -26,6 +26,7 @@
 | x86_64 用 amd64 / v2 | **amd64-compatible** | 软路由 / VM 的 x86_64 可能没 v3/v2 微架构 → `v3 microarchitecture` 崩; compatible(v1 baseline)最稳 |
 | login 同步拉订阅 | 登录只存 token, **节点改概览页 AJAX 后台拉** | 同步拉 YAML 走中间件慢几秒~十几秒, 登录页会"卡死" |
 | 新版 ucode LuCI 兼容 | 一串坑: SimpleForm 要 `form()` 不能 `cbi()`; CSRF 用 `L.env.token` 不用 `context.urltoken`; `post()` 第一参必须**字符串方法名**不能传函数值(否则 ucodebridge `method=nil` 500); CBI `<button>` 必须 `type="button"`(否则提交表单整页重载打断 AJAX) | 23.05+ 是 ucode LuCI, 旧 Lua CBI 经 luci-compat 桥接, 多处旧写法在桥上是 nil/报错 |
+| login 不走加密(Lua AES-GCM 太重)| **可选加密: Go 小工具 `sc-crypto` + sc-api `x-salt` 路径**(5.1.1-5) | cu.k 这种 `ENCRYPTED_REQUEST_ONLY=true` 的反扫描中间件对明文请求返 404,必须加密才能登录/拉订阅。busybox 无 GCM CLI → 按 arch 交叉编译**纯 stdlib** Go 助手(PBKDF2+AES-128-GCM,与 client/middleware 同套密钥),只为 `encryptRequests:true` 站点编,明文站点行为不变。crypto 已本地双向 + 同 IV 字节级验证 |
 
 ## Phase 0 — scaffold (this commit) ✓
 

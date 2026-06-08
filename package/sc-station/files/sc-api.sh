@@ -1,13 +1,16 @@
 #!/bin/sh
 #
 # sc-station API client (shell version) — 跟桌面/手机 client 调同一组
-# Xboard panel API endpoint, 但**直连 panel 不走 AES-128-GCM 中间件加密**.
+# Xboard panel API endpoint.
 #
-# 路由器上 Lua 实现 AES-GCM + sha1 path obfuscator 太重 (busybox openssl
-# 也不一定带 GCM mode), 直接走 panelEndpoints[0] 明文 HTTPS API. 加密
-# 在中间件那一跳, 我们绕过的代价: 节点 IP / 密钥走明文 HTTPS 一层加密
-# 而不是 HTTPS + AES-128-GCM 双层. 跟 sc_linux 桌面 "面板直连" fallback
-# 模式同款.
+# 默认**明文 HTTPS API** (直连 panelEndpoints / 明文转发中间件)。**可选加密**:
+# 对只认加密请求的中间件 (cu.k 这种 ENCRYPTED_REQUEST_ONLY=true 的反扫描
+# 中间件, 对明文请求一律返 404 伪装), 调 sc_api_enable_crypto 打开后, 每个
+# 请求带 x-salt (随机 IV), POST body 用 AES-128-GCM 加密 —— 跟桌面/手机
+# client + middleware 同一套 (key=PBKDF2(pw,pw,10000,16), iv=12 随机字节,
+# body=base64(AES-128-GCM(key,iv).Seal))。busybox 不带 GCM, 加解密走按 arch
+# 交叉编译的 Go 小工具 sc-crypto (build-station.sh 只为加密站点编译它)。
+# 响应不要求加密 (不发 x-encrypt-response), 中间件返明文, 下面照旧 jq 解析。
 #
 # 用法 (LuCI Lua io.popen 调, 或者 SSH 手工):
 #   . /usr/lib/sc-station/sc-api.sh
@@ -22,6 +25,32 @@
 SC_API_PANEL=""
 SC_API_TIMEOUT="${SC_API_TIMEOUT:-15}"
 SC_API_UA="${SC_API_UA:-Mozilla/5.0 (compatible; sc-station/1.0; OpenWRT)}"
+
+# ---- 可选加密 (x-salt + AES-128-GCM) --------------------------------------
+# SC_API_ENCRYPT=1 时所有请求走加密路径 (见 _sc_api_curl / fetch_yaml /
+# resolve_panel)。sc_api_enable_crypto 打开它; 明文站点保持 0。
+SC_API_ENCRYPT="0"
+SC_API_SEC_PASSWORD=""
+SC_CRYPTO_BIN="${SC_CRYPTO_BIN:-/usr/bin/sc-crypto}"
+
+# 打开加密: 校验 sc-crypto 助手存在 + 密码非空, 再置 SC_API_ENCRYPT=1。
+# 助手缺失 (明文站点没编译它) 或密码空 → 保持明文 (return 非 0, caller 可忽略)。
+sc_api_enable_crypto() {
+    local sec_password="$1"
+    [ -n "$sec_password" ] || { echo "sc-api: enable_crypto 没给密码, 保持明文" >&2; return 1; }
+    [ -x "$SC_CRYPTO_BIN" ] || {
+        echo "sc-api: $SC_CRYPTO_BIN 不存在 (加密站点要重 build 带 sc-crypto), 保持明文" >&2
+        return 1
+    }
+    SC_API_SEC_PASSWORD="$sec_password"
+    SC_API_ENCRYPT="1"
+}
+
+# 生成一个 x-salt header 值 (随机 12 字节 IV 的 base64) —— body-less (GET)
+# 请求只需这个 (中间件对空 body 不解密, 明文 query 容忍)。
+_sc_api_salt() {
+    "$SC_CRYPTO_BIN" salt 2>/dev/null
+}
 
 # 设置 panel base URL. 调任何其他 sc_api_* 之前必须 call 一次.
 # 通常从 stations/<slug>/station.json 的 panelEndpoints[0] 读出来,
@@ -75,12 +104,19 @@ sc_api_resolve_panel() {
     api_list=$(printf '%s' "$api_endpoints" | tr ',' ' ')
     panel_list=$(printf '%s' "$panel_endpoints" | tr ',' ' ')
     # 3. 逐个 probe: 拿 body 看是不是 Xboard JSON (有 .data), **不看状态码**。
+    #    **加密站点 probe 也要带 x-salt** —— 否则加密中间件 (cu.k) 对明文 GET
+    #    返反扫描 404 → probe 误判它死的跳过, 选不到它。带 x-salt 它才回真实
+    #    config JSON (有 .data) 被选中。x-salt 用不带空格的 header 格式 (这条
+    #    curl 不走 eval, 靠 word-split, 带空格会被拆成两段)。
+    local probe_salt=""
+    [ "$SC_API_ENCRYPT" = "1" ] && probe_salt=$(_sc_api_salt)
     local ep body
     # shellcheck disable=SC2086
     for ep in $eps $api_list $panel_list; do
         [ -n "$ep" ] || continue
         ep="${ep%/}"  # 去尾部斜杠
         body=$(curl -sS --max-time 5 -A "$SC_API_UA" \
+                   ${probe_salt:+-H x-salt:$probe_salt} \
                    "$ep/api/v1/guest/comm/config" 2>/dev/null)
         if [ -n "$body" ] && printf '%s' "$body" | jq -e '.data' >/dev/null 2>&1; then
             printf '%s' "$ep"
@@ -121,9 +157,32 @@ _sc_api_curl() {
     local args="-sS --max-time $SC_API_TIMEOUT -A '$SC_API_UA'"
 
     [ -n "$token" ] && args="$args -H 'Authorization: $token'"
-    [ "$method" = "POST" ] && [ -n "$data" ] && \
-        args="$args -X POST -H 'Content-Type: application/json' -d '$data'"
-    [ "$method" = "GET" ] && args="$args -X GET"
+
+    if [ "$SC_API_ENCRYPT" = "1" ]; then
+        # 加密路径: 每个请求带 x-salt (随机 IV)。POST body 用 AES-128-GCM 加密
+        # (iv 跟 x-salt 同一个 —— sc-crypto encrypt 一次出 iv+body 两行)。GET 无
+        # body 只带 x-salt。真实 path (中间件在 x-salt 在时接受真实路径)。明文
+        # query 中间件容忍。不发 x-encrypt-response → 响应明文, caller 照旧解析。
+        if [ "$method" = "POST" ] && [ -n "$data" ]; then
+            local enc iv encbody
+            enc=$(printf '%s' "$data" | "$SC_CRYPTO_BIN" encrypt "$SC_API_SEC_PASSWORD") || {
+                echo "sc-api: encrypt 失败 (sc-crypto)" >&2; return 3; }
+            iv=$(printf '%s\n' "$enc" | sed -n '1p')
+            encbody=$(printf '%s\n' "$enc" | sed -n '2p')
+            # encbody 是 base64 (无 @ / 换行), -d 原样发; 显式 json content-type
+            # 描述解密后的 payload (中间件解密后转发给 Xboard)。
+            args="$args -X POST -H 'Content-Type: application/json' -H 'x-salt: $iv' -d '$encbody'"
+        else
+            local iv
+            iv=$(_sc_api_salt) || { echo "sc-api: salt 失败 (sc-crypto)" >&2; return 3; }
+            args="$args -H 'x-salt: $iv'"
+            [ "$method" = "GET" ] && args="$args -X GET"
+        fi
+    else
+        [ "$method" = "POST" ] && [ -n "$data" ] && \
+            args="$args -X POST -H 'Content-Type: application/json' -d '$data'"
+        [ "$method" = "GET" ] && args="$args -X GET"
+    fi
 
     # eval 因为 args 含 quoted shell strings. 简单 string interp 不
     # 安全但 caller 传的都是我们 controlled value (UCI / hardcoded path).
@@ -226,7 +285,11 @@ sc_api_fetch_yaml() {
     # 塞进 busybox ash 变量再 `case` 匹配不可靠: 大 body 下 case 假阴性 = "no
     # proxies" 误报 (真机实测手动 curl 能拿到完整 YAML, 但 fetch_yaml 的
     # yaml=$(curl) + case 却报 no proxies)。grep 处理大文件稳。
-    curl -sS --max-time 25 -A "clash.meta" -o "$out_file" \
+    # 加密站点: 带 x-salt (GET 无 body, 只需 header)。token/flag query 明文 ——
+    # 中间件 decryptQuery 解不开就当明文容忍 (我们这条 query 故意不加密)。
+    local ysalt=""
+    [ "$SC_API_ENCRYPT" = "1" ] && ysalt=$(_sc_api_salt)
+    curl -sS --max-time 25 -A "clash.meta" ${ysalt:+-H x-salt:$ysalt} -o "$out_file" \
         "${SC_API_PANEL}/api/v1/client/subscribe?token=${sub_token}&flag=meta" 2>/dev/null
 
     # 有效 mihomo YAML 判据: 有 proxies: (内联节点) 或 proxy-providers: (订阅

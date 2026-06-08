@@ -128,6 +128,13 @@ define Package/$(PKG_NAME)/install
 	$(INSTALL_DIR) $(1)/usr/bin
 	$(INSTALL_BIN) ./files/sccore $(1)/usr/bin/sccore
 
+	# 加密助手 sc-crypto (AES-128-GCM, 给 cu.k 这种只认加密请求的中间件用)。
+	# build-station.sh **只为 encryptRequests=true 的站点**交叉编译它放进
+	# files/sc-crypto; 明文站点没这文件 → shell 条件跳过 (文件不在不报错)。
+	if [ -x ./files/sc-crypto ]; then \
+		$(INSTALL_BIN) ./files/sc-crypto $(1)/usr/bin/sc-crypto; \
+	fi
+
 	# phase 1 还没加 LuCI 静态资源 (icon / CSS / JS), CBI HTML 内联
 	# 够用. phase 2 LAN 设备列表 / 节点列表 UI 复杂了再拆 htdocs/.
 endef

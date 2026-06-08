@@ -10,7 +10,7 @@ station.json` schema、同一账号体系与订阅协议。用户在路由器上
 
 ## Status
 
-**Phase 1–3 完成,Phase 4 实测中** (当前 `VERSION 5.1.0`, `RELEASE 8`)。
+**Phase 1–3 完成,Phase 4 实测中** (当前 `VERSION 5.1.1`, `RELEASE 5`)。
 
 已实现并在 CucuCloud VM 上跑通:
 
@@ -26,12 +26,17 @@ station.json` schema、同一账号体系与订阅协议。用户在路由器上
   恢复上次选的节点。
 * **分流控制** — LAN 直连白名单(IP / MAC)、「本机也走代理」开关(route_self,加
   output 链 + routing-mark 防环路)。
+* **加密中间件支持** — 对只认加密请求的反扫描中间件(`ENCRYPTED_REQUEST_ONLY`,
+  对明文请求返 404 伪装),站点 `station.json` 标 `encryptRequests:true` 即开启:
+  每个请求带 `x-salt`,POST body 走 AES-128-GCM(与桌面/手机 client + middleware
+  同一套 `key=PBKDF2(pw,pw,10000,16)`)。加解密由按 arch 交叉编译的 Go 小工具
+  `sc-crypto` 完成(busybox 不带 GCM CLI)。明文站点不编译、行为不变。
 * **配置存储** UCI `/etc/config/sc-station`,升级保留。
 
 ```
 sc_openwrt/
 ├── stations/<slug>/                 # 跟各 client 同款 schema
-│   ├── station.json                 # brand / ossUrls / apiEndpoints / panelEndpoints / secPassword
+│   ├── station.json                 # brand / ossUrls / apiEndpoints / panelEndpoints / secPassword / encryptRequests
 │   └── icon.png                     # LuCI 菜单图标
 ├── package/sc-station/
 │   ├── Makefile                     # OpenWrt package Makefile (build 期 set PKG_*)
@@ -43,7 +48,9 @@ sc_openwrt/
 │   └── luasrc/
 │       ├── controller/sc-station.lua          # 菜单 + dispatch + AJAX action
 │       └── model/cbi/sc-station/{login,overview}.lua
-├── tools/build-station.sh           # 原生 OpenWrt SDK build,出 .ipk
+├── tools/
+│   ├── build-station.sh             # 原生 OpenWrt SDK build,出 .ipk
+│   └── sc-crypto/                   # AES-128-GCM 助手 (加密站点交叉编译, Go 纯 stdlib)
 └── .github/workflows/build.yml      # 多 arch × 多 station matrix, workflow_dispatch
 ```
 
