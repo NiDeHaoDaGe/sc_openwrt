@@ -212,7 +212,18 @@ VERSION="${VERSION:-5.1.2}"
 # === VERSION 5.1.1 → 5.1.2, RELEASE 重置 1 (跟全家桶统一版本号) ===
 #   5.1.2-1 = 统一版本号到 5.1.2 (跟 client/android/mac/win7/linux 对齐),
 #       sc_openwrt 本身无功能改动。opkg 看 5.1.2 > 5.1.1 正常识别升级。
-RELEASE="${RELEASE:-1}"
+#   5.1.2-2 = **去掉 jq + kmod-nft-tproxy 硬依赖, 修 snapshot/自编固件装不上**
+#       (2026-06-09, 客户 Kiddin' 自编固件 NanoPi R4SE 内核 5.15.148)。snapshot
+#       的 kmod 源按内核版本轮换, 旧内核的 kmod-nft-tproxy 从当前镜像删了 →
+#       "cannot find dependency kmod-nft-tproxy"; jq 也因 liboniguruma 装不上。
+#       这俩硬依赖把 .ipk 整个卡在装不上。改: ① sc-api.sh 全部 jq → jsonfilter
+#       (OpenWrt base 自带); ② Makefile DEPENDS 去掉 +jq +kmod-nft-tproxy;
+#       ③ kmod-nft-tproxy 改 init service_started 运行时检查 (加载 nft 表后查表
+#       在不在, 缺了 fail-open + 报错让用户自己装)。代理专用固件 tproxy 一般已
+#       编进内核, 直接能用。init restore_selected_node 还留 jq (jsonfilter 做不
+#       了 max + @uri), jq 没装时静默跳过冷启动恢复 (可接受降级)。
+#       ⚠️ 真机未验: 需在该客户固件上验证装得上 + 登录 + 连得通 + 接管流量。
+RELEASE="${RELEASE:-2}"
 
 # mihomo binary 命名: GitHub MetaCubeX/mihomo release 用 arch tag.
 # build-linux.yml (sc_linux) v1.19.24 实测过, 我们用同款.

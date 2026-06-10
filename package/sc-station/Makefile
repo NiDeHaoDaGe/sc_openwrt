@@ -42,15 +42,15 @@ define Package/$(PKG_NAME)
   # Depends:
   #   ca-bundle        — mihomo 需要 HTTPS root certs 拉订阅
   #   curl             — 拉订阅 + sc-station.init 用 (echo + curl)
-  #   jq               — sc-station.init 解析 station.json + mihomo
-  #                       /configs HTTP API response
+  #   (jq 已去掉 — 5.1.2-2 起 sc-api.sh 全用 jsonfilter, OpenWrt base 自带, 不
+  #    依赖 jq + liboniguruma; snapshot/自编固件常装不上 jq, jsonfilter 一定在)
   #   luci-base        — LuCI 自家依赖, dispatch 用
   #   luci-compat      — **旧 server-side CBI (Map/SimpleForm + form()/cbi()
   #                       dispatch) 在 OpenWrt 21.02+ 已挪进 luci-compat,
   #                       luci-base 不再含旧 CBI 渲染**。我们 login.lua /
   #                       overview.lua 用的就是旧 CBI, 不显式依赖它在纯新
   #                       LuCI 环境会找不到 luci.cbi / simpleform 模板。
-  #   kmod-nft-tproxy  — **TPROXY 核心** (nft `tproxy` 把 TCP/UDP 投递到 mihomo)
+  #   (kmod-nft-tproxy 5.1.2-2 起从硬依赖去掉, 改 init 运行时检查 — 见下)
   #   ip-full          — 策略路由 `ip rule`/`ip route ... table` 配 fwmark 路由,
   #                       busybox 的 ip 不支持 table/pref (TPROXY 必须)
   #   (用户决策: 完全照搬 OpenClash 的 nft TPROXY, **不再用 mihomo 内置 TUN**,
@@ -65,7 +65,15 @@ define Package/$(PKG_NAME)
   #   dependency"** (snapshot kmod feed 按内核版本轮换, 旧内核的 kmod 会从当前
   #   镜像删掉)。客户 rockchip/armv8 报的 install 错就是它跟 kmod-nft-tproxy
   #   都拉不到。能少一个是一个。
-  DEPENDS:=+ca-bundle +curl +jq +luci-base +luci-compat +ip-full +kmod-nft-tproxy
+  # **5.1.2-2: 去掉 +jq (换 jsonfilter) + 去掉 +kmod-nft-tproxy (改运行时检查)**。
+  # 客户多在 snapshot / 自编固件 (Kiddin' 等), kmod 源按内核版本轮换 — 旧内核的
+  # kmod-nft-tproxy 从当前镜像删掉 → 永远 "cannot find dependency" 装不上; jq 也
+  # 常因 liboniguruma 依赖装不上。这俩硬依赖把整个 .ipk 卡在装不上。改法:
+  # jq→jsonfilter (base 一定在); nft tproxy 这种代理专用固件多半已编进内核, 改成
+  # sc-station.init service_started 加载规则后运行时检查 nft 表在不在, 缺了
+  # fail-open + 明确报错让用户自己 opkg install kmod-nft-tproxy。这样 .ipk 在
+  # 任何 OpenWrt (官方/snapshot/自编) 上都能装上, 不会被依赖卡死。
+  DEPENDS:=+ca-bundle +curl +luci-base +luci-compat +ip-full
   PKGARCH:=all
 endef
 

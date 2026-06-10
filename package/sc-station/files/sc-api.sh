@@ -18,8 +18,10 @@
 #   token=$(sc_api_login "user@example.com" "password")
 #   sub_url=$(sc_api_get_subscribe "$token")
 #
-# 不依赖任何 OpenWRT-specific 工具 — `curl` 跟 `jq` (`opkg install
-# jq` ~100KB). Makefile DEPENDS 已经把这俩列上.
+# 只用 `curl` + `jsonfilter` (OpenWrt 自带, **不依赖 jq**)。**5.1.2-2 起把 jq
+# 全换成 jsonfilter** —— snapshot / 自编固件 (Kiddin' 等) 的 kmod/包源轮换,
+# jq + 它的 liboniguruma 依赖常装不上 ("cannot find dependency jq"), 而
+# jsonfilter 是 OpenWrt base 一定在。Makefile DEPENDS 已去掉 jq。
 
 # 全局变量 — sc_api_set_panel 设置后续 API 调用的 base URL.
 SC_API_PANEL=""
@@ -93,10 +95,10 @@ sc_api_resolve_panel() {
     for oss in "$@"; do
         [ -n "$oss" ] || continue
         manifest=$(curl -fsSL --max-time 8 -A "$SC_API_UA" "$oss" 2>/dev/null) || continue
-        # hi.json: ["https://.."] 或 {"endpoints":["https://.."]}, 取全部端点
-        eps=$(printf '%s' "$manifest" | jq -r \
-            'if type=="array" then .[] elif type=="object" then (.endpoints[]?) else empty end' \
-            2>/dev/null)
+        # hi.json: ["https://.."] 或 {"endpoints":["https://.."]}, 取全部端点。
+        # jsonfilter (OpenWrt 自带, 不依赖 jq): 先按数组取, 取不到再按对象取。
+        eps=$(printf '%s' "$manifest" | jsonfilter -e '@[*]' 2>/dev/null)
+        [ -n "$eps" ] || eps=$(printf '%s' "$manifest" | jsonfilter -e '@.endpoints[*]' 2>/dev/null)
         [ -n "$eps" ] && break
     done
     # 2. 候选顺序 = OSS-discovered → apiEndpoints → panelEndpoints (逗号转空格)。
@@ -118,7 +120,8 @@ sc_api_resolve_panel() {
         body=$(curl -sS --max-time 5 -A "$SC_API_UA" \
                    ${probe_salt:+-H x-salt:$probe_salt} \
                    "$ep/api/v1/guest/comm/config" 2>/dev/null)
-        if [ -n "$body" ] && printf '%s' "$body" | jq -e '.data' >/dev/null 2>&1; then
+        if [ -n "$body" ] && \
+           [ -n "$(printf '%s' "$body" | jsonfilter -e '@.data' 2>/dev/null)" ]; then
             printf '%s' "$ep"
             return 0
         fi
@@ -224,10 +227,11 @@ sc_api_login() {
     # 没 token 字段 → 取到空直接误报"登录失败"。取错字段 = OpenWrt 端登录
     # 一直失败的真因 (之前用假密码只测到 endpoint 通, 没走到取字段这步)。
     local token
-    token=$(printf '%s' "$resp" | jq -r '.data.auth_data // empty')
+    token=$(printf '%s' "$resp" | jsonfilter -e '@.data.auth_data' 2>/dev/null)
     if [ -z "$token" ]; then
         local msg
-        msg=$(printf '%s' "$resp" | jq -r '.message // "unknown"')
+        msg=$(printf '%s' "$resp" | jsonfilter -e '@.message' 2>/dev/null)
+        [ -n "$msg" ] || msg="unknown"
         echo "sc-api: login failed: $msg" >&2
         return 1
     fi
@@ -256,7 +260,7 @@ sc_api_get_subscribe() {
     # subscribe_url 是 5 分钟过期的签名直链 (指向 cu.d 加密中间件域名), 明文
     # curl 它 403。跟 Win10 一致 (subscription.dart 取 info['token'] 不取 url)。
     local sub
-    sub=$(printf '%s' "$resp" | jq -r '.data.token // empty')
+    sub=$(printf '%s' "$resp" | jsonfilter -e '@.data.token' 2>/dev/null)
     [ -n "$sub" ] || {
         echo "sc-api: subscribe token not in response" >&2
         return 1

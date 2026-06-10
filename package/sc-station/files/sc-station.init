@@ -222,6 +222,10 @@ cleanup_dnsmasq() {
 # 冷启动恢复用户选的节点 —— mihomo 起来默认走订阅第一个/url-test, 这里读 UCI
 # selected_node 切回用户上次选的 (否则 mihomo/路由器重启就回默认节点)。找第一个
 # Selector group (跟 overview 节点选择器 JS 一致), PUT /proxies/<group> {name}。
+# **这里仍用 jq** (找成员最多的 Selector + @uri 编码, jsonfilter 做不了 max)。
+# 5.1.2-2 去掉 jq 硬依赖后, jq 没装时 group 取空 → return, 静默跳过冷启动恢复,
+# mihomo 走 YAML 默认 url-test —— 可接受降级 (用户 UI 重选一次即可), 不影响
+# 登录/连接/接管这些核心路径 (那些已全换 jsonfilter)。
 restore_selected_node() {
     local node cport group
     node=$(uci_get selected_node)
@@ -317,7 +321,18 @@ service_started() {
         return 0
     fi
 
-    nft -f "$SC_NFT" 2>/dev/null          # 装 nft TPROXY 表
+    # 装 nft TPROXY 表。**5.1.2-2 起 kmod-nft-tproxy 不再是硬依赖** —— 加载后
+    # 检查表在不在: 不在 = 内核缺 nft_tproxy 支持, 清理 + 明确报错 fail-open
+    # (不接管流量), 让用户自己装 kmod-nft-tproxy。代理专用固件 (Kiddin'/OpenClash
+    # 类) tproxy 一般已编进内核, 这步会通过。
+    nft -f "$SC_NFT" 2>/dev/null
+    if ! nft list table inet sc_station >/dev/null 2>&1; then
+        echo "sc-station: nft TPROXY 表加载失败 — 内核缺 nft_tproxy 支持。" >&2
+        echo "  代理专用固件一般已内置; 否则需 opkg install kmod-nft-tproxy" >&2
+        echo "  (或刷含 CONFIG_NFT_TPROXY 的固件)。已 fail-open, 暂不接管流量。" >&2
+        cleanup_rules
+        return 0
+    fi
     setup_bypass                           # 填 LAN bypass 白名单 element
     setup_output_chain                     # route_self 开时加本机 output 链
     setup_iproute                          # 装策略路由
