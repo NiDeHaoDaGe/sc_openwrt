@@ -223,7 +223,14 @@ VERSION="${VERSION:-5.1.2}"
 #       编进内核, 直接能用。init restore_selected_node 还留 jq (jsonfilter 做不
 #       了 max + @uri), jq 没装时静默跳过冷启动恢复 (可接受降级)。
 #       ⚠️ 真机未验: 需在该客户固件上验证装得上 + 登录 + 连得通 + 接管流量。
-RELEASE="${RELEASE:-2}"
+#   5.1.2-3 = **JSON 解析从 jsonfilter 换成纯 busybox grep/sed** (2026-06-10,
+#       客户 LuCI Master 自编固件 Kmlab 报 "login failed: unknown")。5.1.2-2 用
+#       jsonfilter 替 jq, 但**精简/snapshot 固件连 jsonfilter 都没装** → sc-api
+#       取不到 auth_data 也取不到 message → "unknown"。改: 加 _sc_json_str (sed
+#       取字符串字段) + OSS/probe 用 grep, **jq 和 jsonfilter 都不依赖**, busybox
+#       grep/sed 任何 OpenWrt 一定有。附带: 登录失败错误从 "unknown" 改成给线索
+#       (空响应 / 贴响应头 80 字节), 方便排错。本地用样本 JSON 验过提取逻辑全对。
+RELEASE="${RELEASE:-3}"
 
 # mihomo binary 命名: GitHub MetaCubeX/mihomo release 用 arch tag.
 # build-linux.yml (sc_linux) v1.19.24 实测过, 我们用同款.

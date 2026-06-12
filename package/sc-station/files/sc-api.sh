@@ -18,10 +18,10 @@
 #   token=$(sc_api_login "user@example.com" "password")
 #   sub_url=$(sc_api_get_subscribe "$token")
 #
-# 只用 `curl` + `jsonfilter` (OpenWrt 自带, **不依赖 jq**)。**5.1.2-2 起把 jq
-# 全换成 jsonfilter** —— snapshot / 自编固件 (Kiddin' 等) 的 kmod/包源轮换,
-# jq + 它的 liboniguruma 依赖常装不上 ("cannot find dependency jq"), 而
-# jsonfilter 是 OpenWrt base 一定在。Makefile DEPENDS 已去掉 jq。
+# **只用 `curl` + busybox `grep`/`sed` 解析 JSON, 不依赖 jq 也不依赖 jsonfilter**。
+# 5.1.2-2 把 jq 换 jsonfilter, 5.1.2-3 又发现 snapshot/精简固件 (Kiddin' /
+# LuCI Master 自编版) 连 jsonfilter 都没装 → "login failed: unknown"。busybox
+# 的 grep/sed 任何 OpenWrt 一定有, 字段提取走 _sc_json_str。
 
 # 全局变量 — sc_api_set_panel 设置后续 API 调用的 base URL.
 SC_API_PANEL=""
@@ -52,6 +52,15 @@ sc_api_enable_crypto() {
 # 请求只需这个 (中间件对空 body 不解密, 明文 query 容忍)。
 _sc_api_salt() {
     "$SC_CRYPTO_BIN" salt 2>/dev/null
+}
+
+# 从 JSON 取一个**字符串字段值** —— 纯 busybox grep/sed, **jq 和 jsonfilter
+# 都不依赖**。5.1.2-2 用 jsonfilter 后仍有 snapshot/精简固件报 "login failed:
+# unknown" —— jsonfilter 在那些固件上也没装。busybox 的 sed 一定在。$1=字段名,
+# JSON 从 stdin; 只认简单字段 (值里无嵌套引号/转义, Xboard 的 auth_data /
+# token / message 都满足); 找不到输出空。
+_sc_json_str() {
+    tr -d '\r\n' | sed -n 's/.*"'"$1"'"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -1
 }
 
 # 设置 panel base URL. 调任何其他 sc_api_* 之前必须 call 一次.
@@ -95,10 +104,10 @@ sc_api_resolve_panel() {
     for oss in "$@"; do
         [ -n "$oss" ] || continue
         manifest=$(curl -fsSL --max-time 8 -A "$SC_API_UA" "$oss" 2>/dev/null) || continue
-        # hi.json: ["https://.."] 或 {"endpoints":["https://.."]}, 取全部端点。
-        # jsonfilter (OpenWrt 自带, 不依赖 jq): 先按数组取, 取不到再按对象取。
-        eps=$(printf '%s' "$manifest" | jsonfilter -e '@[*]' 2>/dev/null)
-        [ -n "$eps" ] || eps=$(printf '%s' "$manifest" | jsonfilter -e '@.endpoints[*]' 2>/dev/null)
+        # hi.json: ["https://.."] 或 {"endpoints":["https://.."]}。直接 grep 出
+        # 所有 http(s):// URL (数组/对象两种格式都覆盖), 纯 busybox, 不依赖
+        # jq/jsonfilter。grep -o 取匹配段, [^"]+ 到下一个引号截断 = 一个完整 URL。
+        eps=$(printf '%s' "$manifest" | grep -oE 'https?://[^"]+' 2>/dev/null)
         [ -n "$eps" ] && break
     done
     # 2. 候选顺序 = OSS-discovered → apiEndpoints → panelEndpoints (逗号转空格)。
@@ -120,8 +129,9 @@ sc_api_resolve_panel() {
         body=$(curl -sS --max-time 5 -A "$SC_API_UA" \
                    ${probe_salt:+-H x-salt:$probe_salt} \
                    "$ep/api/v1/guest/comm/config" 2>/dev/null)
-        if [ -n "$body" ] && \
-           [ -n "$(printf '%s' "$body" | jsonfilter -e '@.data' 2>/dev/null)" ]; then
+        # Xboard JSON 判据: body 含 "data" 字段 (明文 panel/中间件即使 HTTP 404
+        # body 也有它; 加密响应/nginx HTML 没有)。grep 字面串, 纯 busybox。
+        if [ -n "$body" ] && printf '%s' "$body" | grep -q '"data"' 2>/dev/null; then
             printf '%s' "$ep"
             return 0
         fi
@@ -227,11 +237,20 @@ sc_api_login() {
     # 没 token 字段 → 取到空直接误报"登录失败"。取错字段 = OpenWrt 端登录
     # 一直失败的真因 (之前用假密码只测到 endpoint 通, 没走到取字段这步)。
     local token
-    token=$(printf '%s' "$resp" | jsonfilter -e '@.data.auth_data' 2>/dev/null)
+    token=$(printf '%s' "$resp" | _sc_json_str auth_data)
     if [ -z "$token" ]; then
         local msg
-        msg=$(printf '%s' "$resp" | jsonfilter -e '@.message' 2>/dev/null)
-        [ -n "$msg" ] || msg="unknown"
+        msg=$(printf '%s' "$resp" | _sc_json_str message)
+        # 没 auth_data 也没 message —— 不是简单密码错 (那会有 message)。给线索
+        # 方便排错: 空响应 = 网络/端点不可达; 否则贴头 80 字节看响应是什么
+        # (登录失败响应是 {"message":...} 或 HTML, 不含后端地址, 贴出来安全)。
+        if [ -z "$msg" ]; then
+            if [ -z "$resp" ]; then
+                msg="空响应 (网络 / 选错端点 / 端点不可达)"
+            else
+                msg="非预期响应: $(printf '%s' "$resp" | tr -d '\r\n' | head -c 80)"
+            fi
+        fi
         echo "sc-api: login failed: $msg" >&2
         return 1
     fi
@@ -260,7 +279,7 @@ sc_api_get_subscribe() {
     # subscribe_url 是 5 分钟过期的签名直链 (指向 cu.d 加密中间件域名), 明文
     # curl 它 403。跟 Win10 一致 (subscription.dart 取 info['token'] 不取 url)。
     local sub
-    sub=$(printf '%s' "$resp" | jsonfilter -e '@.data.token' 2>/dev/null)
+    sub=$(printf '%s' "$resp" | _sc_json_str token)
     [ -n "$sub" ] || {
         echo "sc-api: subscribe token not in response" >&2
         return 1

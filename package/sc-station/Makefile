@@ -42,8 +42,8 @@ define Package/$(PKG_NAME)
   # Depends:
   #   ca-bundle        — mihomo 需要 HTTPS root certs 拉订阅
   #   curl             — 拉订阅 + sc-station.init 用 (echo + curl)
-  #   (jq 已去掉 — 5.1.2-2 起 sc-api.sh 全用 jsonfilter, OpenWrt base 自带, 不
-  #    依赖 jq + liboniguruma; snapshot/自编固件常装不上 jq, jsonfilter 一定在)
+  #   (jq 已去掉 — sc-api.sh 用 busybox grep/sed 解析 JSON, 不依赖 jq 也不依赖
+  #    jsonfilter; 5.1.2-3 发现精简/自编固件连 jsonfilter 都没装, grep/sed 才一定在)
   #   luci-base        — LuCI 自家依赖, dispatch 用
   #   luci-compat      — **旧 server-side CBI (Map/SimpleForm + form()/cbi()
   #                       dispatch) 在 OpenWrt 21.02+ 已挪进 luci-compat,
@@ -65,11 +65,13 @@ define Package/$(PKG_NAME)
   #   dependency"** (snapshot kmod feed 按内核版本轮换, 旧内核的 kmod 会从当前
   #   镜像删掉)。客户 rockchip/armv8 报的 install 错就是它跟 kmod-nft-tproxy
   #   都拉不到。能少一个是一个。
-  # **5.1.2-2: 去掉 +jq (换 jsonfilter) + 去掉 +kmod-nft-tproxy (改运行时检查)**。
+  # **去掉 +jq (5.1.2-2) + 去掉 +kmod-nft-tproxy (改运行时检查)**。JSON 解析
+  # 5.1.2-3 又从 jsonfilter 换成 busybox grep/sed (精简固件连 jsonfilter 都没装)。
   # 客户多在 snapshot / 自编固件 (Kiddin' 等), kmod 源按内核版本轮换 — 旧内核的
   # kmod-nft-tproxy 从当前镜像删掉 → 永远 "cannot find dependency" 装不上; jq 也
   # 常因 liboniguruma 依赖装不上。这俩硬依赖把整个 .ipk 卡在装不上。改法:
-  # jq→jsonfilter (base 一定在); nft tproxy 这种代理专用固件多半已编进内核, 改成
+  # JSON 解析用 busybox grep/sed (任何固件一定有); nft tproxy 这种代理专用固件
+  # 多半已编进内核, 改成
   # sc-station.init service_started 加载规则后运行时检查 nft 表在不在, 缺了
   # fail-open + 明确报错让用户自己 opkg install kmod-nft-tproxy。这样 .ipk 在
   # 任何 OpenWrt (官方/snapshot/自编) 上都能装上, 不会被依赖卡死。
