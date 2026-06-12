@@ -153,11 +153,29 @@ Acceptance: GitHub Release 页有 N×M 份 .ipk (N stations × M arches), 用
       的话只能 sysupgrade 到**最新** snapshot 让内核跟 feed 对齐再 opkg。
     - 代码侧改动 (5.1.1-2): **去掉 kmod-nft-socket 依赖** —— tproxy.nft 实测
       没用 `socket` 匹配 (只代理 LAN prerouting 转发, 无 output 链防环路),
-      纯属多余依赖, 去掉省一个 kmod blocker。jq + kmod-nft-tproxy 仍必需。
-    - 待办 (要真机测, 别盲发): **jq → jsonfilter/jshn** 去掉 jq 依赖, 让登录
-      不再依赖 jq。难点在 sc-station.init 的 `/proxies` 节点选择查询 (jq
-      `to_entries | max_by` 找成员最多的 Selector + `@uri` 编码), 这段动过会
-      影响 LAN 连通 (有前科), 必须在测试机验过再发。
+      纯属多余依赖, 去掉省一个 kmod blocker。
+    - **(5.1.2-2) 去掉 jq + kmod-nft-tproxy 两个硬依赖**: ① jq → 当时换
+      `jsonfilter` 解析登录响应; ② kmod-nft-tproxy 从 DEPENDS 拿掉, 改 **运行时
+      检查** (sc-station.init `service_started` 加载 nft 表后判 `nft list table
+      inet sc_station` 在不在, 缺了 fail-open + 明确提示用户自己 `opkg install
+      kmod-nft-tproxy`)。代理专用固件多半已把 nft_tproxy 编进内核, 不该让一个
+      snapshot 上常拉不到的 kmod 把整个 .ipk 卡在装不上。
+    - **(5.1.2-3) 再去掉 jsonfilter, JSON 解析改纯 busybox grep/sed** (2026-06-10,
+      客户 Kmlab "LuCI Master" 自编固件 git-23.125 报 `login failed: unknown`)。
+      根因: **精简/自编 snapshot 固件连 jsonfilter 都没装** → sc-api 取不到
+      auth_data 也取不到 message → 回落 "unknown"。改: 加 `_sc_json_str` (sed 取
+      字符串字段) + OSS/probe 用 `grep`, **jq 和 jsonfilter 都不依赖** —— busybox
+      grep/sed 任何 OpenWrt 一定有。登录失败错误也从 "unknown" 改成给线索
+      (空响应 / 贴响应头 80 字节)。本地样本 JSON 验过提取逻辑全对, bash -n 过。
+    - **最终 DEPENDS = `+ca-bundle +curl +luci-base +luci-compat +ip-full`** ——
+      无 jq、无 jsonfilter、无任何 kmod, 任何 OpenWrt (官方/snapshot/自编) 都能
+      装上, 不再被依赖卡死。
+    - 唯一残留 jq: sc-station.init 冷启动恢复 selected node 的 `/proxies` 查询
+      (`to_entries | max_by` 找成员最多的 Selector + `@uri` 编码, grep/sed 做不了
+      max)。**这条非核心路径** —— jq 没装时 group 取空 → 直接 return 静默跳过,
+      不影响登录/连接/接管。动它有前科 (影响 LAN 连通), 留着安全降级。
+    - ⚠️ 真机未验: 需在客户那种精简固件上验证装得上 + 登录 (grep/sed 解析) +
+      连得通 + 接管流量。
 
 Acceptance: 三个不同硬件 + 至少一个用户社区 (V2EX / TG 群) 反馈 "装
 上能用 + 速度对", 标 phase 4 done.

@@ -222,10 +222,10 @@ cleanup_dnsmasq() {
 # 冷启动恢复用户选的节点 —— mihomo 起来默认走订阅第一个/url-test, 这里读 UCI
 # selected_node 切回用户上次选的 (否则 mihomo/路由器重启就回默认节点)。找第一个
 # Selector group (跟 overview 节点选择器 JS 一致), PUT /proxies/<group> {name}。
-# **这里仍用 jq** (找成员最多的 Selector + @uri 编码, jsonfilter 做不了 max)。
+# **这里仍用 jq** (找成员最多的 Selector + @uri 编码, busybox grep/sed 做不了 max)。
 # 5.1.2-2 去掉 jq 硬依赖后, jq 没装时 group 取空 → return, 静默跳过冷启动恢复,
 # mihomo 走 YAML 默认 url-test —— 可接受降级 (用户 UI 重选一次即可), 不影响
-# 登录/连接/接管这些核心路径 (那些已全换 jsonfilter)。
+# 登录/连接/接管这些核心路径 (那些 5.1.2-3 起全用 busybox grep/sed, 零依赖)。
 restore_selected_node() {
     local node cport group
     node=$(uci_get selected_node)
