@@ -44,6 +44,18 @@ sc_api_enable_crypto() {
         echo "sc-api: $SC_CRYPTO_BIN 不存在 (加密站点要重 build 带 sc-crypto), 保持明文" >&2
         return 1
     }
+    # **实跑一次确认 sc-crypto 能在本设备执行** —— `-x` 只看文件在+可执行位, 不保证
+    # CPU 架构匹配。装包是 PKGARCH:=all (opkg 不查 CPU 架构) → 给 ARM/MIPS 设备装了
+    # x86_64 包 (或反之) 时, sc-crypto 是 wrong-arch ELF, execve 报 ENOEXEC → busybox
+    # 退化成把 ELF 字节当 shell 脚本跑 → 满屏 "ELF...not found / unterminated quoted
+    # string" 喷进 LuCI 登录页 (客户实际撞到的报错)。跑个最便宜的 `salt` 探一下, 失败
+    # 就报清楚的"架构不符, 按设备 CPU 重新 build", 不让乱码泄漏到页面; crypto 保持关
+    # → 后续走明文 (CucuCloud 还能回落 dbzk 明文端点登录)。但 mihomo 同样 wrong-arch
+    # 起不来 → **真正的修法仍是按设备架构重 build 整个包**, 这里只是把乱码变成人话。
+    if ! "$SC_CRYPTO_BIN" salt >/dev/null 2>&1; then
+        echo "sc-api: sc-crypto 跑不起来 (架构不符?) — 本机 $(uname -m 2>/dev/null), 这个安装包不是给本设备 CPU 编的。按 \`opkg print-architecture\` 的架构重新 build 整个包。" >&2
+        return 1
+    fi
     SC_API_SEC_PASSWORD="$sec_password"
     SC_API_ENCRYPT="1"
 }
@@ -178,8 +190,10 @@ _sc_api_curl() {
         # query 中间件容忍。不发 x-encrypt-response → 响应明文, caller 照旧解析。
         if [ "$method" = "POST" ] && [ -n "$data" ]; then
             local enc iv encbody
-            enc=$(printf '%s' "$data" | "$SC_CRYPTO_BIN" encrypt "$SC_API_SEC_PASSWORD") || {
-                echo "sc-api: encrypt 失败 (sc-crypto)" >&2; return 3; }
+            # 2>/dev/null: 兜底——万一 enable_crypto 的预检过了但这里仍失败,
+            # 也不让 wrong-arch ELF 当脚本跑的乱码漏进 LuCI。
+            enc=$(printf '%s' "$data" | "$SC_CRYPTO_BIN" encrypt "$SC_API_SEC_PASSWORD" 2>/dev/null) || {
+                echo "sc-api: encrypt 失败 (sc-crypto) — 架构不符? 本机 $(uname -m 2>/dev/null), 按设备架构重新 build" >&2; return 3; }
             iv=$(printf '%s\n' "$enc" | sed -n '1p')
             encbody=$(printf '%s\n' "$enc" | sed -n '2p')
             # encbody 是 base64 (无 @ / 换行), -d 原样发; 显式 json content-type

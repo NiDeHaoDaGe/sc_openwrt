@@ -230,7 +230,17 @@ VERSION="${VERSION:-5.1.2}"
 #       取字符串字段) + OSS/probe 用 grep, **jq 和 jsonfilter 都不依赖**, busybox
 #       grep/sed 任何 OpenWrt 一定有。附带: 登录失败错误从 "unknown" 改成给线索
 #       (空响应 / 贴响应头 80 字节), 方便排错。本地用样本 JSON 验过提取逻辑全对。
-RELEASE="${RELEASE:-3}"
+#   5.1.2-4 = **sc-crypto wrong-arch 失败给人话, 不喷 ELF 乱码** (2026-06-14,
+#       CucuCloud 客户 LuCI Master R9.12.31 登录页满屏 "/usr/bin/sc-crypto: line N:
+#       ELF...not found ... unterminated quoted string")。根因: 装的 .ipk 是给别的
+#       CPU 架构编的 (sc-crypto 是 wrong-arch ELF, execve ENOEXEC → busybox 把 ELF
+#       字节当 shell 脚本跑 → 乱码喷进 LuCI)。PKGARCH:=all 让 opkg 不查 CPU 架构,
+#       所以装得上但跑不了。改: sc_api_enable_crypto 在 `-x` 之外**实跑 `sc-crypto
+#       salt` 探一下能否执行**, 不行就报 "架构不符, 按 opkg print-architecture 重
+#       build", crypto 保持关 (回落明文); encrypt 调用也加 2>/dev/null 兜底。**注意:
+#       这只把乱码变人话 —— 真正的修法是按客户设备 CPU 架构重 build 整个包** (mihomo
+#       同样 wrong-arch 起不来)。build-station SDK 现仅支持 x86_64 + aarch64_generic。
+RELEASE="${RELEASE:-4}"
 
 # mihomo binary 命名: GitHub MetaCubeX/mihomo release 用 arch tag.
 # build-linux.yml (sc_linux) v1.19.24 实测过, 我们用同款.
