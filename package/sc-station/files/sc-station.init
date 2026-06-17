@@ -1,10 +1,12 @@
 #!/bin/sh /etc/rc.common
 #
-# procd init script — phase 2: TPROXY 透明代理 (照搬 OpenClash 方式)。
+# procd init script — phase 2: 透明代理 (照搬 OpenClash 方式)。
 #
-# 数据平面: 自写 nft TPROXY (tproxy.nft, 自建 table inet sc_station) + dnsmasq
-# DNS 劫持, **不用 mihomo 内置 TUN** —— 跟 OpenClash 一致 (它也强制 auto-route
-# :false 自己设路由表)。用户决策: 完全对齐 OpenClash, 便于长期跟进社区。
+# 数据平面**按内核能力自动二选一** (跟 OpenClash 一样有退路):
+#   ① nft TPROXY (tproxy.nft, 自建 table inet sc_station) —— 内核支持 nft tproxy 时;
+#   ② mihomo 内置 TUN + auto-route —— 内核无 nft / 无 nft_tproxy 时 (如 iptables 系
+#      老固件: `nft: command not found`, 只装了 kmod-tun)。由 sc_tproxy_supported()
+#      启动前探测决定。这正是 OpenClash 在无 tproxy 内核上回退 Fake-IP TUN 的做法。
 #
 # 生命周期铁律 (经 OpenClash/SSClash/nikki 三者一致): 先起 mihomo 等 controller
 # ready, 再装 nft+ip rule, 最后配 dnsmasq; 停止反序; 每步幂等。
@@ -35,7 +37,26 @@ uci_get() {
     uci -q get "sc-station.config.$1" 2>/dev/null
 }
 
-# 从本地 subscribe.yaml patch 出 mihomo config.yaml (TPROXY 版)。
+# 内核能不能跑 nft TPROXY? `nft` 命令在 + tproxy 表达式被内核接受 → 0 (支持);
+# 否则 1 → 回退 mihomo 内置 TUN (auto-route), 跟 OpenClash 在无 nft_tproxy 内核上的
+# Fake-IP TUN 模式一致。探测用一张**临时表**, 规则只匹配 TEST-NET (192.0.2.1:1)
+# 绝不碰真实流量, 测完立即删。iptables 系老固件连 `nft` 命令都没有, command -v
+# 直接 return 1。prepare_config 与 service_started 各跑一次, 结论一致 (幂等)。
+sc_tproxy_supported() {
+    command -v nft >/dev/null 2>&1 || return 1
+    nft add table inet sc_tproxy_probe 2>/dev/null || return 1
+    local rc=1
+    if nft add chain inet sc_tproxy_probe c \
+            '{ type filter hook prerouting priority -150; policy accept; }' 2>/dev/null \
+       && nft add rule inet sc_tproxy_probe c \
+            ip daddr 192.0.2.1 tcp dport 1 tproxy to :1 2>/dev/null; then
+        rc=0
+    fi
+    nft delete table inet sc_tproxy_probe 2>/dev/null
+    return $rc
+}
+
+# 从本地 subscribe.yaml patch 出 mihomo config.yaml (TPROXY 或 TUN 版, 按内核能力)。
 prepare_config() {
     local mixed_port="$1"
     local controller_port="$2"
@@ -59,7 +80,30 @@ prepare_config() {
         !skip { print }
     ' "$raw" > "$SC_CONFIG"
 
-    # append 我们的 TPROXY override (对齐 OpenClash + mihomo wiki 推荐)。
+    # 按内核能力决定 tun 块: 支持 nft tproxy → 禁用内置 TUN (走 nft TPROXY);
+    # 否则 → 启用 mihomo 内置 TUN + auto-route (auto-redirect 必须 false, 它要 nft)。
+    local sc_tun_yaml
+    if sc_tproxy_supported; then
+        sc_tun_yaml="# 内核支持 nft tproxy → 用 nft TPROXY, 禁用内置 TUN (跟 OpenClash 一致)
+tun:
+  enable: false"
+    else
+        sc_tun_yaml="# 内核无 nft tproxy (如 iptables 系老固件) → 回退 mihomo 内置 TUN + auto-route
+# 接管 LAN (跟 OpenClash 在这种内核上的 Fake-IP TUN 模式一致)。auto-redirect 必须
+# false —— 它靠 nft 把 TCP offload 出 TUN, 本机没 nft; 全部走 system stack。
+# auto-route 用 iproute2 (ip-full) 装 0.0.0.0/0 → utun, 不需要 nft。
+tun:
+  enable: true
+  stack: system
+  auto-route: true
+  auto-redirect: false
+  auto-detect-interface: true
+  dns-hijack:
+    - any:53
+    - tcp://any:53"
+    fi
+
+    # append 我们的 override (对齐 OpenClash + mihomo wiki 推荐)。
     # heredoc 里 $mixed_port/$controller_port/$TPROXY_PORT/$DNS_PORT 会展开;
     # mihomo config 本身不含 shell $, fake-ip-filter 的 * 不被 glob (heredoc 不展开)。
     cat >> "$SC_CONFIG" <<EOF
@@ -75,9 +119,7 @@ allow-lan: true
 bind-address: '*'
 mode: rule
 log-level: warning
-# 显式禁用内置 TUN (本方案用 nft tproxy, 跟 OpenClash 一致)
-tun:
-  enable: false
+$sc_tun_yaml
 # geodata 用 .ipk ship 的 geoip.dat/geosite.dat, 不下载 (国内卡 + MMDB invalid)
 geodata-mode: true
 geo-auto-update: false
@@ -321,22 +363,27 @@ service_started() {
         return 0
     fi
 
-    # 装 nft TPROXY 表。**5.1.2-2 起 kmod-nft-tproxy 不再是硬依赖** —— 加载后
-    # 检查表在不在: 不在 = 内核缺 nft_tproxy 支持, 清理 + 明确报错 fail-open
-    # (不接管流量), 让用户自己装 kmod-nft-tproxy。代理专用固件 (Kiddin'/OpenClash
-    # 类) tproxy 一般已编进内核, 这步会通过。
-    nft -f "$SC_NFT" 2>/dev/null
-    if ! nft list table inet sc_station >/dev/null 2>&1; then
-        echo "sc-station: nft TPROXY 表加载失败 — 内核缺 nft_tproxy 支持。" >&2
-        echo "  代理专用固件一般已内置; 否则需 opkg install kmod-nft-tproxy" >&2
-        echo "  (或刷含 CONFIG_NFT_TPROXY 的固件)。已 fail-open, 暂不接管流量。" >&2
-        cleanup_rules
-        return 0
+    if sc_tproxy_supported; then
+        # data plane ①: 内核支持 nft tproxy → 装 nft TPROXY 表。
+        nft -f "$SC_NFT" 2>/dev/null
+        if ! nft list table inet sc_station >/dev/null 2>&1; then
+            echo "sc-station: nft TPROXY 表加载失败 (内核缺 nft_tproxy)。已 fail-open。" >&2
+            cleanup_rules
+            return 0
+        fi
+        setup_bypass                       # 填 LAN bypass 白名单 element
+        setup_output_chain                 # route_self 开时加本机 output 链
+        setup_iproute                      # 装策略路由
+    else
+        # data plane ②: 内核无 nft (iptables 系老固件) → mihomo 已按 prepare_config
+        # 注入的 tun.enable+auto-route 在**启动时自建 utun + 装好 0.0.0.0/0 路由**
+        # (跟 OpenClash Fake-IP TUN 一致), 这里不装任何 nft 规则; DNS 由
+        # tun.dns-hijack(any:53) 接管, 不用 dnsmasq。
+        echo "sc-station: 内核无 nft → 已用 mihomo 内置 TUN 接管 LAN (auto-route)" >&2
+        [ -c /dev/net/tun ] || \
+            echo "sc-station: 警告 — /dev/net/tun 缺失, TUN 起不来 (需 kmod-tun)" >&2
     fi
-    setup_bypass                           # 填 LAN bypass 白名单 element
-    setup_output_chain                     # route_self 开时加本机 output 链
-    setup_iproute                          # 装策略路由
-    restore_selected_node                  # 切回用户上次选的节点 (冷启动恢复)
+    restore_selected_node                  # 切回上次选的节点 (冷启动恢复, 两模式都做)
 }
 
 stop_service() {

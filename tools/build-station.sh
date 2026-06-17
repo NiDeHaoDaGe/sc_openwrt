@@ -240,7 +240,18 @@ VERSION="${VERSION:-5.1.2}"
 #       build", crypto 保持关 (回落明文); encrypt 调用也加 2>/dev/null 兜底。**注意:
 #       这只把乱码变人话 —— 真正的修法是按客户设备 CPU 架构重 build 整个包** (mihomo
 #       同样 wrong-arch 起不来)。build-station SDK 现仅支持 x86_64 + aarch64_generic。
-RELEASE="${RELEASE:-4}"
+#   5.1.2-5 = **无 nft 内核自动回退 mihomo 内置 TUN (照搬 OpenClash)** (2026-06-17,
+#       kmlab 客户 iptables 系老固件: `nft: command not found` → 我们的 nft TPROXY
+#       表加载失败 fail-open 不接管流量; 但他装了 kmod-tun + /dev/net/tun 在,
+#       OpenClash 在这种内核上跑 Fake-IP TUN 正常)。根因: 我们**只实现了 nft
+#       TPROXY**, 硬依赖 nft(_tproxy); OpenClash 有 TUN/REDIRECT 退路。修:
+#       sc-station.init 加 sc_tproxy_supported() 启动前探测 (nft 命令在 + tproxy
+#       表达式内核接受); 不支持 → prepare_config 注入 mihomo `tun.enable:true +
+#       auto-route + auto-redirect:false(它要 nft) + dns-hijack`, service_started
+#       跳过 nft, 靠 mihomo auto-route(iproute2) 接管 LAN。支持 → 原 nft TPROXY 路
+#       径不变。⚠️ 真机未验: 需在该 iptables 固件上验 TUN 起来 + LAN 设备出网 +
+#       停服务路由清干净 (mihomo SIGTERM 自清 auto-route)。
+RELEASE="${RELEASE:-5}"
 
 # mihomo binary 命名: GitHub MetaCubeX/mihomo release 用 arch tag.
 # build-linux.yml (sc_linux) v1.19.24 实测过, 我们用同款.
