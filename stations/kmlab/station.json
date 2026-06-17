@@ -16,5 +16,6 @@
     "https://111.kmlab.cc"
   ],
   "secPassword": "33877516d8d79effafa5ffea5bf80daaa4922156005d1fb0",
+  "encryptRequests": true,
   "crispWebsiteId": "18969868-9b50-4139-b604-b357447969fe"
 }
