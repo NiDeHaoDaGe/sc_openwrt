@@ -252,15 +252,17 @@ VERSION="${VERSION:-5.1.2}"
 #       径不变。⚠️ 真机未验: 需在该 iptables 固件上验 TUN 起来 + LAN 设备出网 +
 #       停服务路由清干净 (mihomo SIGTERM 自清 auto-route)。
 #   5.1.2-6 = kmlab 补 encryptRequests:true (2026-06-18)。kmlab 的 km.k 是加密
-#       中间件 (跟 cucucloud 的 cu.k 同款), 但 station.json 当初**漏了
-#       encryptRequests** → build 不编 sc-crypto → 客户端只能明文 → 服务端
-#       ENCRYPTED_REQUEST_ONLY=true 时被 km.k 反扫描 404。补上后**必须带 Go 重
-#       build** 才会编 sc-crypto (没 Go → exit 1), 客户端才能加密登录。全 6 端
-#       station.json 同步补 (Win/Mac/Linux/Win7/Android 用 Dart crypto 普通
-#       rebuild 即可; 只有 OpenWrt 这端要 Go 编 sc-crypto)。
-#       ⚠️ 部署顺序铁律: **先重 build + 部署所有端 (都加密), 再把服务端
-#       ENCRYPTED_REQUEST_ONLY 调回 true**; 顺序反了 = 没更新的明文老客户端全被
-#       km.k 404 挡在门外。测试期服务端先保持 false (km.k 同时收明文+加密)。
+#       中间件 (跟 cucucloud 的 cu.k 同款), 但 sc_openwrt 的 station.json 当初
+#       **漏了 encryptRequests** → build 不编 sc-crypto → OpenWrt 客户端只能明文
+#       → 服务端 ENCRYPTED_REQUEST_ONLY=true 时被 km.k 反扫描 404。补上后**必须带
+#       Go 重 build** 才会编 sc-crypto (没 Go → exit 1), OpenWrt 才能加密登录。
+#       **只 OpenWrt 端需要这个字段** —— Flutter 端 (Win/Mac/Linux/Win7/Android)
+#       **不读 encryptRequests**, 靠 xboard_client.dart `_probeEncrypted` 探测端点
+#       自动决定加不加密 (cucucloud 同样没这字段却能加密)。所以 Flutter 端 kmlab
+#       **早就能跟 ENCRYPTED_REQUEST_ONLY=true 工作, 无需改、无需重 build**。
+#       ⚠️ 部署: **只重 build + 部署 OpenWrt 这一端** (带 Go); 桌面/手机端不动。
+#       全端都加密后 (OpenWrt 部署完即可) 再把服务端 ENCRYPTED_REQUEST_ONLY 调回
+#       true; 测试期服务端先保持 false (km.k 同时收明文+加密, 不影响在用客户端)。
 RELEASE="${RELEASE:-6}"
 
 # mihomo binary 命名: GitHub MetaCubeX/mihomo release 用 arch tag.
