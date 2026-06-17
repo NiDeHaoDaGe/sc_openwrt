@@ -2,11 +2,14 @@
 #
 # procd init script — phase 2: 透明代理 (照搬 OpenClash 方式)。
 #
-# 数据平面**按内核能力自动二选一** (跟 OpenClash 一样有退路):
-#   ① nft TPROXY (tproxy.nft, 自建 table inet sc_station) —— 内核支持 nft tproxy 时;
-#   ② mihomo 内置 TUN + auto-route —— 内核无 nft / 无 nft_tproxy 时 (如 iptables 系
-#      老固件: `nft: command not found`, 只装了 kmod-tun)。由 sc_tproxy_supported()
-#      启动前探测决定。这正是 OpenClash 在无 tproxy 内核上回退 Fake-IP TUN 的做法。
+# 数据平面**三选一, 可自动也可在 LuCI/UCI 手选** (UCI proxy_mode):
+#   ① tproxy   = nft TPROXY (tproxy.nft) —— 内核支持 nft tproxy 时最优 (TCP+UDP);
+#   ② redirect = iptables nat REDIRECT (兼容模式) —— iptables 系老固件 (无 nft)。
+#                只代理 TCP, 但**不动默认路由、失败只断那条连接不整机断网**, 稳;
+#                跟 OpenClash 的 Redir-Host 兼容模式一致;
+#   ③ tun      = mihomo 内置 TUN + auto-route —— TCP+UDP, 但 auto-route **改默认路由**,
+#                节点不通 / TUN 起不来会**整机断网**, 风险高, 只在用户显式选时用。
+#   proxy_mode=auto (默认): 有 nft tproxy → tproxy, 否则 → redirect (**不自动用 tun**)。
 #
 # 生命周期铁律 (经 OpenClash/SSClash/nikki 三者一致): 先起 mihomo 等 controller
 # ready, 再装 nft+ip rule, 最后配 dnsmasq; 停止反序; 每步幂等。
@@ -28,10 +31,12 @@ SC_DNSMASQ=/tmp/dnsmasq.d/sc-station.conf     # dnsmasq DNS 劫持 drop-in
 
 # 参数 (必须跟 tproxy.nft 严格一致)
 TPROXY_PORT=7893
+REDIR_PORT=7892                               # iptables REDIRECT (兼容模式) mihomo redir 监听口
 DNS_PORT=1053
 FWMARK=0x162
 RT_TABLE=0x162
 RT_PREF=0x162
+SC_IPT_CHAIN=SC_STATION                       # iptables nat 自建链名 (兼容模式)
 
 uci_get() {
     uci -q get "sc-station.config.$1" 2>/dev/null
@@ -56,7 +61,20 @@ sc_tproxy_supported() {
     return $rc
 }
 
-# 从本地 subscribe.yaml patch 出 mihomo config.yaml (TPROXY 或 TUN 版, 按内核能力)。
+# 解析数据平面模式 → 输出 tproxy / redirect / tun。UCI proxy_mode 为空或 auto 时:
+# 有 nft tproxy → tproxy, 否则 → redirect (**绝不自动 tun** —— auto-route 改默认路由,
+# 节点不通会整机断网, 只在用户显式 proxy_mode=tun 时才用)。prepare_config 和
+# service_started 各调一次, 同一套 UCI/探测 → 结论一致。
+sc_resolve_mode() {
+    local m
+    m=$(uci_get proxy_mode); [ -n "$m" ] || m=auto
+    case "$m" in
+        tproxy|redirect|tun) echo "$m" ;;
+        *) if sc_tproxy_supported; then echo tproxy; else echo redirect; fi ;;
+    esac
+}
+
+# 从本地 subscribe.yaml patch 出 mihomo config.yaml (按 proxy_mode 注入端口 + tun 块)。
 prepare_config() {
     local mixed_port="$1"
     local controller_port="$2"
@@ -80,18 +98,27 @@ prepare_config() {
         !skip { print }
     ' "$raw" > "$SC_CONFIG"
 
-    # 按内核能力决定 tun 块: 支持 nft tproxy → 禁用内置 TUN (走 nft TPROXY);
-    # 否则 → 启用 mihomo 内置 TUN + auto-route (auto-redirect 必须 false, 它要 nft)。
-    local sc_tun_yaml
-    if sc_tproxy_supported; then
-        sc_tun_yaml="# 内核支持 nft tproxy → 用 nft TPROXY, 禁用内置 TUN (跟 OpenClash 一致)
+    # 按 proxy_mode 决定监听端口 + tun 块。tproxy → tproxy-port; redirect → redir-port;
+    # tun → 内置 TUN + auto-route。未选中的端口设 0 (mihomo 不监听)。
+    local sc_mode sc_tproxy_port sc_redir_port sc_tun_yaml
+    sc_mode=$(sc_resolve_mode)
+    sc_tproxy_port=0; sc_redir_port=0
+    case "$sc_mode" in
+        tproxy)
+            sc_tproxy_port=$TPROXY_PORT
+            sc_tun_yaml="# tproxy 模式: nft TPROXY 接管, 禁用内置 TUN
 tun:
-  enable: false"
-    else
-        sc_tun_yaml="# 内核无 nft tproxy (如 iptables 系老固件) → 回退 mihomo 内置 TUN + auto-route
-# 接管 LAN (跟 OpenClash 在这种内核上的 Fake-IP TUN 模式一致)。auto-redirect 必须
-# false —— 它靠 nft 把 TCP offload 出 TUN, 本机没 nft; 全部走 system stack。
-# auto-route 用 iproute2 (ip-full) 装 0.0.0.0/0 → utun, 不需要 nft。
+  enable: false" ;;
+        redirect)
+            sc_redir_port=$REDIR_PORT
+            sc_tun_yaml="# redirect 模式 (兼容): iptables nat REDIRECT 把 TCP 转进 redir-port, 禁用内置
+# TUN。不动默认路由, 稳; 只代理 TCP (UDP 走直连)。跟 OpenClash 兼容模式一致。
+tun:
+  enable: false" ;;
+        tun)
+            sc_tun_yaml="# tun 模式 (用户显式选): mihomo 内置 TUN + auto-route 接管 TCP+UDP。
+# ⚠️ auto-route 改默认路由, 节点不通 / TUN 起不来会整机断网。auto-redirect:false
+# (它要 nft); 全走 system stack; auto-route 用 iproute2 (ip-full)。
 tun:
   enable: true
   stack: system
@@ -100,8 +127,8 @@ tun:
   auto-detect-interface: true
   dns-hijack:
     - any:53
-    - tcp://any:53"
-    fi
+    - tcp://any:53" ;;
+    esac
 
     # append 我们的 override (对齐 OpenClash + mihomo wiki 推荐)。
     # heredoc 里 $mixed_port/$controller_port/$TPROXY_PORT/$DNS_PORT 会展开;
@@ -110,8 +137,8 @@ tun:
 
 # === sc-station overrides (TPROXY, 对齐 OpenClash) ===
 mixed-port: $mixed_port
-tproxy-port: $TPROXY_PORT
-redir-port: 0
+tproxy-port: $sc_tproxy_port
+redir-port: $sc_redir_port
 port: 0
 socks-port: 0
 external-controller: 127.0.0.1:$controller_port
@@ -203,6 +230,7 @@ EOF
 # + dnsmasq drop-in。start 前 / stop 时 / crash 重启都跑。
 cleanup_rules() {
     nft delete table inet sc_station 2>/dev/null
+    cleanup_redirect                           # 清 iptables REDIRECT (兼容模式) 规则 (幂等)
     ip rule del fwmark $FWMARK lookup $RT_TABLE pref $RT_PREF 2>/dev/null
     while ip rule del pref $RT_PREF 2>/dev/null; do :; done
     ip route flush table $RT_TABLE 2>/dev/null
@@ -218,6 +246,49 @@ setup_iproute() {
     ip rule add fwmark $FWMARK lookup $RT_TABLE pref $RT_PREF 2>/dev/null
     ip -6 route add local default dev lo table $RT_TABLE 2>/dev/null
     ip -6 rule add fwmark $FWMARK lookup $RT_TABLE pref $RT_PREF 2>/dev/null
+}
+
+# ===== iptables REDIRECT (兼容模式) — 无 nft 的 iptables 系老固件用 =====
+# 跟 OpenClash Redir-Host 兼容模式一致: nat PREROUTING 把 LAN 转发的 TCP 重定向到
+# mihomo redir-port、把 LAN 的 :53 重定向到 mihomo DNS。**只动 nat 表的自建链 + 几条
+# PREROUTING 钩子, 不碰默认路由** —— 失败只是那条连接不通, 不会整机断网; 停服务/
+# 禁用时 cleanup 删干净就恢复直连。只代理 TCP (UDP 走直连)。
+cleanup_redirect() {
+    command -v iptables >/dev/null 2>&1 || return 0
+    while iptables -t nat -D PREROUTING -p tcp -j $SC_IPT_CHAIN 2>/dev/null; do :; done
+    while iptables -t nat -D PREROUTING -p udp --dport 53 -j REDIRECT --to-ports $DNS_PORT 2>/dev/null; do :; done
+    while iptables -t nat -D PREROUTING -p tcp --dport 53 -j REDIRECT --to-ports $DNS_PORT 2>/dev/null; do :; done
+    iptables -t nat -F $SC_IPT_CHAIN 2>/dev/null
+    iptables -t nat -X $SC_IPT_CHAIN 2>/dev/null
+}
+
+setup_redirect() {
+    command -v iptables >/dev/null 2>&1 || {
+        echo "sc-station: 没有 iptables 命令, redirect (兼容) 模式装不了规则 (fail-open)。" >&2
+        return 1
+    }
+    cleanup_redirect                           # 先清残留 (幂等)
+    iptables -t nat -N $SC_IPT_CHAIN 2>/dev/null
+    iptables -t nat -F $SC_IPT_CHAIN
+    # bypass: 发往 本机/私网/保留 网段的不代理 (LAN 内网 + 直连正常)。fake-ip 198.18
+    # **不在**此列 → 会被重定向进 mihomo (映射回域名再代理)。
+    local net ip
+    for net in 0.0.0.0/8 10.0.0.0/8 127.0.0.0/8 169.254.0.0/16 172.16.0.0/12 192.168.0.0/16 224.0.0.0/4 240.0.0.0/4; do
+        iptables -t nat -A $SC_IPT_CHAIN -d "$net" -j RETURN 2>/dev/null
+    done
+    # LAN bypass 白名单 (源 IP 直连, 跟 tproxy 模式 setup_bypass 对齐)
+    for ip in $(uci -q get sc-station.config.bypass_ips 2>/dev/null); do
+        [ -n "$ip" ] && iptables -t nat -A $SC_IPT_CHAIN -s "$ip" -j RETURN 2>/dev/null
+    done
+    # 其余 TCP → mihomo redir-port
+    iptables -t nat -A $SC_IPT_CHAIN -p tcp -j REDIRECT --to-ports "$REDIR_PORT" 2>/dev/null
+    # DNS 劫持必须在 TCP 链跳转**之前** (REDIRECT 是 nat 终结目标, :53 先被收走,
+    # 不会落到下面 TCP→redir-port)。本机自己的 DNS 走 OUTPUT 不受 PREROUTING 影响。
+    iptables -t nat -A PREROUTING -p udp --dport 53 -j REDIRECT --to-ports "$DNS_PORT" 2>/dev/null
+    iptables -t nat -A PREROUTING -p tcp --dport 53 -j REDIRECT --to-ports "$DNS_PORT" 2>/dev/null
+    iptables -t nat -A PREROUTING -p tcp -j $SC_IPT_CHAIN 2>/dev/null
+    # 校验自建链确实建上了 (没建上 = iptables nat 不可用 → caller fail-open)
+    iptables -t nat -L $SC_IPT_CHAIN >/dev/null 2>&1
 }
 
 # LAN bypass 白名单 — 从 UCI bypass_ips / bypass_macs (list) 填 nft set element,
@@ -363,27 +434,36 @@ service_started() {
         return 0
     fi
 
-    if sc_tproxy_supported; then
-        # data plane ①: 内核支持 nft tproxy → 装 nft TPROXY 表。
-        nft -f "$SC_NFT" 2>/dev/null
-        if ! nft list table inet sc_station >/dev/null 2>&1; then
-            echo "sc-station: nft TPROXY 表加载失败 (内核缺 nft_tproxy)。已 fail-open。" >&2
-            cleanup_rules
-            return 0
-        fi
-        setup_bypass                       # 填 LAN bypass 白名单 element
-        setup_output_chain                 # route_self 开时加本机 output 链
-        setup_iproute                      # 装策略路由
-    else
-        # data plane ②: 内核无 nft (iptables 系老固件) → mihomo 已按 prepare_config
-        # 注入的 tun.enable+auto-route 在**启动时自建 utun + 装好 0.0.0.0/0 路由**
-        # (跟 OpenClash Fake-IP TUN 一致), 这里不装任何 nft 规则; DNS 由
-        # tun.dns-hijack(any:53) 接管, 不用 dnsmasq。
-        echo "sc-station: 内核无 nft → 已用 mihomo 内置 TUN 接管 LAN (auto-route)" >&2
-        [ -c /dev/net/tun ] || \
-            echo "sc-station: 警告 — /dev/net/tun 缺失, TUN 起不来 (需 kmod-tun)" >&2
-    fi
-    restore_selected_node                  # 切回上次选的节点 (冷启动恢复, 两模式都做)
+    case "$(sc_resolve_mode)" in
+        tproxy)
+            # data plane ①: nft TPROXY (TCP+UDP)。
+            nft -f "$SC_NFT" 2>/dev/null
+            if ! nft list table inet sc_station >/dev/null 2>&1; then
+                echo "sc-station: nft TPROXY 表加载失败 (内核缺 nft_tproxy)。已 fail-open。" >&2
+                cleanup_rules
+                return 0
+            fi
+            setup_bypass                   # 填 LAN bypass 白名单 element
+            setup_output_chain             # route_self 开时加本机 output 链
+            setup_iproute                  # 装策略路由
+            echo "sc-station: 已用 nft TPROXY 接管 LAN" >&2 ;;
+        redirect)
+            # data plane ②: iptables nat REDIRECT (兼容模式, 只 TCP)。不动默认路由,
+            # 装失败/停服务都不会整机断网 (跟 OpenClash 兼容模式一致)。
+            if ! setup_redirect; then
+                echo "sc-station: redirect 规则装失败, 已 fail-open (不接管)。" >&2
+                cleanup_rules
+                return 0
+            fi
+            echo "sc-station: 已用 iptables REDIRECT (兼容模式) 接管 LAN TCP" >&2 ;;
+        tun)
+            # data plane ③: mihomo 内置 TUN + auto-route (用户显式 proxy_mode=tun)。
+            # mihomo 启动时已自建 utun + 装好 0.0.0.0/0 路由, 这里不装规则。
+            echo "sc-station: 已用 mihomo 内置 TUN 接管 LAN (auto-route)" >&2
+            [ -c /dev/net/tun ] || \
+                echo "sc-station: 警告 — /dev/net/tun 缺失, TUN 起不来 (需 kmod-tun)" >&2 ;;
+    esac
+    restore_selected_node                  # 切回上次选的节点 (冷启动恢复, 三模式都做)
 }
 
 stop_service() {

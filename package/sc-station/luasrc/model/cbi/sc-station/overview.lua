@@ -43,6 +43,18 @@ o = s:option(Flag, "enabled", "启用",
 o.rmempty = false
 o.default = "0"
 
+-- 接管模式 — 跟 OpenClash 一样可选。auto 按内核能力自动挑; 老固件 (无 nft) 走兼容模式最稳。
+o = s:option(ListValue, "proxy_mode", "接管模式",
+    "auto=自动 (有 nft 用 TPROXY, 否则兼容模式). 兼容模式=iptables REDIRECT, 只代理 TCP " ..
+    "但最稳 (不动默认路由, 失败不整机断网). TPROXY 需内核 nft_tproxy (TCP+UDP). " ..
+    "TUN 风险高 (auto-route 改默认路由, 节点不通会整机断网). 改完点保存并应用、断开重连.")
+o:value("auto", "自动 (推荐)")
+o:value("redirect", "兼容模式 (REDIRECT, iptables, 只 TCP, 最稳)")
+o:value("tproxy", "TPROXY (需内核 nft_tproxy)")
+o:value("tun", "TUN (auto-route, 风险高)")
+o.default = "auto"
+o.rmempty = false
+
 -- 路由器本机也走代理 (默认只代理 LAN 设备)。
 o = s:option(Flag, "route_self", "本机也走代理",
     "默认只代理 LAN 设备; 开启后路由器自己 (opkg / 时间同步等) 也走代理. 改完点保存并应用.")
@@ -58,8 +70,8 @@ o = s:option(DynamicList, "bypass_macs", "直连设备 MAC",
     "填了的 LAN 设备 MAC 不走代理、直连. 改完点保存并应用.")
 o.datatype = "macaddr"
 
--- (接管模式已固定 **TPROXY 透明代理** — 照搬 OpenClash 自写 nft TPROXY +
---  dnsmasq DNS 劫持, 不再给用户选 TUN/Sidecar; LAN 设备零配置自动走代理。)
+-- (接管模式见上面「接管模式」下拉 — auto/兼容(REDIRECT)/TPROXY/TUN 三选一,
+--  auto 默认按内核能力自动挑, 跟 OpenClash 一样可手选。)
 
 -- 节点订阅 — **不显示 URL** (含 token, 用户要"连接即用"不暴露完整链接,
 -- 防截图外泄)。只显示 已获取/未获取 + "刷新节点" 按钮 (实际刷新走 controller

@@ -263,7 +263,20 @@ VERSION="${VERSION:-5.1.2}"
 #       ⚠️ 部署: **只重 build + 部署 OpenWrt 这一端** (带 Go); 桌面/手机端不动。
 #       全端都加密后 (OpenWrt 部署完即可) 再把服务端 ENCRYPTED_REQUEST_ONLY 调回
 #       true; 测试期服务端先保持 false (km.k 同时收明文+加密, 不影响在用客户端)。
-RELEASE="${RELEASE:-6}"
+#   5.1.2-7 = **无 nft 回退改 iptables REDIRECT (兼容模式), 不再用 TUN; 加可选模式**
+#       (2026-06-18, kmlab 客户实测 5.1.2-5 的 TUN 回退不行: 选了节点也连不上网、
+#       节点列表一会显示一会不显示 —— TUN 的 auto-route 改默认路由, mihomo 在这老
+#       内核上 TUN stack 不稳 → controller 飘 → 整机断网)。客户 OpenClash 用的就是
+#       Redir-Host 兼容模式 (iptables REDIRECT)。改: ① 数据平面三选一 tproxy /
+#       redirect / tun, UCI proxy_mode + LuCI「接管模式」下拉可选; ② proxy_mode=auto
+#       (默认) = 有 nft tproxy 用 tproxy, 否则用 **redirect** (绝不自动 tun); ③ 新增
+#       setup_redirect/cleanup_redirect (iptables nat: PREROUTING 把 LAN TCP 重定向
+#       到 redir-port、:53 重定向到 mihomo DNS; 私网/保留网段 bypass; 只动 nat 自建
+#       链不碰默认路由, 失败/停服务不整机断网); prepare_config 按模式注入
+#       redir-port/tproxy-port/tun 块。tun 仍保留但只在用户显式选时用。
+#       ⚠️ 真机未验: 需在该 iptables 固件验 redirect 下 LAN 设备 TCP 出网 + 节点列表
+#       稳定 + 停服务恢复直连。
+RELEASE="${RELEASE:-7}"
 
 # mihomo binary 命名: GitHub MetaCubeX/mihomo release 用 arch tag.
 # build-linux.yml (sc_linux) v1.19.24 实测过, 我们用同款.
