@@ -144,17 +144,17 @@ function action_refresh_subscribe()
     local cmd
     if rpanel ~= "" then
         cmd = string.format(
-            ". /usr/lib/sc-station/sc-api.sh && " ..
+            "{ . /usr/lib/sc-station/sc-api.sh && " ..
             "%s" ..
             "sc_api_set_panel '%s' && " ..
-            "sc_api_fetch_to_file '%s' /etc/sc-station/subscribe.yaml 2>/dev/null",
+            "sc_api_fetch_to_file '%s' /etc/sc-station/subscribe.yaml ; } 2>&1",
             crypto_prelude, rpanel:gsub("'", "'\\''"), token:gsub("'", "'\\''"))
     else
         cmd = string.format(
-            ". /usr/lib/sc-station/sc-api.sh && " ..
+            "{ . /usr/lib/sc-station/sc-api.sh && " ..
             "%s" ..
             "sc_api_set_panel \"$(sc_api_resolve_panel '%s' '%s' '%s')\" && " ..
-            "sc_api_fetch_to_file '%s' /etc/sc-station/subscribe.yaml 2>/dev/null",
+            "sc_api_fetch_to_file '%s' /etc/sc-station/subscribe.yaml ; } 2>&1",
             crypto_prelude, oss_urls:gsub("'", "'\\''"), api_endpoints:gsub("'", "'\\''"),
             panel_endpoints:gsub("'", "'\\''"), token:gsub("'", "'\\''"))
     end
@@ -168,8 +168,16 @@ function action_refresh_subscribe()
     sub_token = (sub_token or ""):gsub("%s+$", "")
     -- 不论拉到没拉到都重新启动回去 (别让刷新动作把服务停了)
     os.execute("/etc/init.d/sc-station start 2>/dev/null &")
-    if sub_token == "" then
-        luci.http.status(502, "Failed to refresh subscription")
+    -- 失败判定: 整链 { ...; } 2>&1 后, 成功只输出订阅 token; 失败输出 sc-api /
+    -- sc-crypto 的错误行 (跟 login.lua 一致)。把真因 JSON 返给 UI —— 之前
+    -- `2>/dev/null` 吞掉 stderr + 只回 502 空消息, 客户只看到卡"获取节点中",
+    -- 根本不知道是"订阅无节点"/"拿不到 token"/"内核没带 sc-crypto"。
+    if sub_token == "" or sub_token:find("sc%-api:") or sub_token:find("sc%-crypto") then
+        luci.http.prepare_content("application/json")
+        luci.http.write_json({
+            ok = false,
+            error = (sub_token ~= "" and sub_token or "订阅拉取无输出 (空响应)"),
+        })
         return
     end
     uci:set("sc-station", "config", "subscribe_token", sub_token)

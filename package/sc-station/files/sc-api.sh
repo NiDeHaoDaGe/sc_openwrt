@@ -335,7 +335,13 @@ sc_api_fetch_yaml() {
         chmod 600 "$out_file"  # 含节点 IP/密码, 不让 LAN 用户随便 cat
         return 0
     fi
-    echo "sc-api: subscribe YAML invalid (no proxies/proxy-providers in body)" >&2
+    # 区分原因给可操作错误 (controller 已用 {...} 2>&1 捕获, 会显示到 LuCI):
+    #   空 body = 端点/DNS/token/加密问题; 有 body 没 proxies = 套餐/订阅为空。
+    if [ ! -s "$out_file" ]; then
+        echo "sc-api: client/subscribe 返回空 (端点不可达 / DNS / token 无效, panel=$SC_API_PANEL)" >&2
+    else
+        echo "sc-api: 订阅无可用节点 (返回体没有 proxies —— 套餐到期/未购/账号被禁?)" >&2
+    fi
     rm -f "$out_file"  # 删掉无效内容, 不留脏文件
     return 1
 }

@@ -107,7 +107,12 @@ function scRefreshSub() {
     fetch('%s', {method:'POST',
         headers:{'Content-Type':'application/x-www-form-urlencoded'},
         body:'token='+encodeURIComponent(L.env.token)})
-        .then(function(){ SC_SUB_FETCHING = false; scSubStatus(); if (typeof scLoadNodes === 'function') scLoadNodes(15); })
+        .then(function(r){ return r.json().catch(function(){ return {}; }); })
+        .then(function(j){
+            SC_SUB_FETCHING = false;
+            if (j && j.ok) { scSubStatus(); if (typeof scLoadNodes === 'function') scLoadNodes(15); }
+            else { document.getElementById('sc_sub').textContent = '⚠️ ' + ((j && j.error) ? j.error : '获取失败 (点刷新节点重试)'); }
+        })
         .catch(function(){ SC_SUB_FETCHING = false; document.getElementById('sc_sub').textContent = '⚠️ 获取失败 (点刷新节点重试)'; });
 }
 // 登录后第一次进概览, 若后台还没节点 → 自动拉一次 (复用 resolved_panel+token)。

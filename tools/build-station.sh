@@ -276,7 +276,15 @@ VERSION="${VERSION:-5.1.2}"
 #       redir-port/tproxy-port/tun 块。tun 仍保留但只在用户显式选时用。
 #       ⚠️ 真机未验: 需在该 iptables 固件验 redirect 下 LAN 设备 TCP 出网 + 节点列表
 #       稳定 + 停服务恢复直连。
-RELEASE="${RELEASE:-7}"
+#   5.1.2-8 = 刷新订阅失败的真因终于能看到: controller action_refresh_subscribe 的
+#       fetch 链原来 `2>/dev/null` 吞掉 sc-api stderr + 失败只回 502 空消息 → 客户
+#       卡"获取节点中"看不到真因 (login.lua 早改 {...} 2>&1, refresh 漏了同款)。改:
+#       cmd 整链 {...} 2>&1 捕获错误 + 失败回 JSON {ok:false,error}; overview scRefreshSub
+#       JS 读 j.ok/j.error 显示真因; sc-api fetch_yaml 区分"空 body(端点/DNS/token)"
+#       vs"有 body 无 proxies(套餐/订阅为空)"。(诊断 kmlab rockchip/armv8 登录OK 但无
+#       subscribe.yaml: 内核装在 /usr/bin/sccore 没缺, km.k 加密不背锅, 是订阅数据链
+#       静默失败 + 错误被吞看不到。真因待客户重 build 5.1.2-8 后看 LuCI 提示。)
+RELEASE="${RELEASE:-8}"
 
 # mihomo binary 命名: GitHub MetaCubeX/mihomo release 用 arch tag.
 # build-linux.yml (sc_linux) v1.19.24 实测过, 我们用同款.
