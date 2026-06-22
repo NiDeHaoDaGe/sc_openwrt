@@ -53,7 +53,19 @@ jobs:
         with:
           go-version: '1.24'
 
-      # build-station.sh 自己装其余 host 依赖 (build-essential / zstd 等) + 下
+      # OpenWrt/ImmortalWRT SDK 编译要的 host 依赖, 显式装全。两个关键:
+      #   python3-pyelftools —— rockchip SDK 带 uboot-rockchip, 它的 prereq 要这个,
+      #     不装则 `make prereq` 直接 Error 1 (armsr/x86 SDK 没 uboot-rockchip 不踩);
+      #   zstd —— 解 ImmortalWRT snapshot SDK 的 .tar.zst。
+      - name: Install OpenWrt SDK build deps
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            build-essential ccache file gawk gettext git libelf-dev \
+            libncurses5-dev libncursesw5-dev libssl-dev python3 \
+            python3-setuptools python3-pyelftools rsync unzip wget zstd swig time
+
+      # build-station.sh 自己也会兜底装 host 依赖 + 下
       # OpenWrt/ImmortalWRT SDK + mihomo binary + feeds, 然后 make 出 .ipk/.apk
       # 到 release/。ubuntu-22.04 跟脚本里假设的 runner 一致。
       - name: Build ${{ inputs.station }} (${{ inputs.arch }})

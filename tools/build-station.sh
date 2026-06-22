@@ -527,8 +527,8 @@ if ! command -v ccache >/dev/null 2>&1; then
         build-essential ccache ecj fastjar file g++ gawk \
         gettext git java-propose-classpath libelf-dev libncurses5-dev \
         libncursesw5-dev libssl-dev python3 python3-distutils \
-        python3-setuptools rsync subversion swig time \
-        xsltproc zlib1g-dev unzip || true
+        python3-setuptools python3-pyelftools rsync subversion swig time \
+        xsltproc zlib1g-dev unzip zstd || true
 fi
 
 cd "$SDK_WORK"
