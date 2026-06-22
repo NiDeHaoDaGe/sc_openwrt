@@ -323,6 +323,9 @@ OPENWRT_RELEASE="${OPENWRT_RELEASE:-23.05.5}"
 # `armsr/armv8` → `armsr-armv8`). 跟 ARCH label (binary 编译的 toolchain
 # arch label) 不一定一致 — 比如 armsr/armv8 SDK 编译的 ABI 是
 # `aarch64_generic`, 不是 `armsr-armv8` 或 `aarch64_cortex-a53`.
+# IS_APK=1 → 产 apk 包 (新版 OpenWrt/ImmortalWRT snapshot 用 apk 不用 opkg),
+# SDK 换 ImmortalWRT snapshot (.tar.zst), make 出 .apk。默认 0 = opkg .ipk。
+IS_APK=0
 case "$ARCH" in
     x86_64)
         TARGET_DIR="x86/64"
@@ -336,11 +339,28 @@ case "$ARCH" in
         TARGET_DASH="armsr-armv8"
         GCC_VER="gcc-12.3.0_musl"
         ;;
+    aarch64_cortex-a53)
+        # ImmortalWRT rockchip/armv8 (RK33xx/RK35xx 软路由) snapshot —— 包管理器
+        # 是 **apk** 不是 opkg, 包 arch = aarch64_cortex-a53。SDK 走 ImmortalWRT
+        # snapshot (downloads.immortalwrt.org, .tar.zst, gcc-14), make 产 .apk。
+        # 装机: `apk add --allow-untrusted <pkg>.apk` —— 我们的包用 SDK 自带 key
+        # 签名, 不在固件信任链里, 必须 --allow-untrusted (否则 UNTRUSTED signature)。
+        TARGET_DIR="rockchip/armv8"
+        TARGET_DASH="rockchip-armv8"
+        GCC_VER="gcc-14.3.0_musl"
+        IS_APK=1
+        ;;
     *) echo "unknown arch $ARCH — 加 mapping (见 build-station.sh case)" >&2; exit 1 ;;
 esac
 
-SDK_TARBALL="openwrt-sdk-${OPENWRT_RELEASE}-${TARGET_DASH}_${GCC_VER}.Linux-x86_64.tar.xz"
-SDK_URL="https://downloads.openwrt.org/releases/${OPENWRT_RELEASE}/targets/${TARGET_DIR}/${SDK_TARBALL}"
+if [ "$IS_APK" = "1" ]; then
+    # ImmortalWRT snapshot SDK (.tar.zst, apk-based) —— snapshot 无版本号目录。
+    SDK_TARBALL="immortalwrt-sdk-${TARGET_DASH}_${GCC_VER}.Linux-x86_64.tar.zst"
+    SDK_URL="https://downloads.immortalwrt.org/snapshots/targets/${TARGET_DIR}/${SDK_TARBALL}"
+else
+    SDK_TARBALL="openwrt-sdk-${OPENWRT_RELEASE}-${TARGET_DASH}_${GCC_VER}.Linux-x86_64.tar.xz"
+    SDK_URL="https://downloads.openwrt.org/releases/${OPENWRT_RELEASE}/targets/${TARGET_DIR}/${SDK_TARBALL}"
+fi
 
 echo "[sc_openwrt] station=$STATION ($BRAND) arch=$ARCH mihomo=$MIHOMO_ARCH"
 echo "[sc_openwrt] panel_url=$PANEL_URL"
@@ -488,7 +508,16 @@ SDK_WORK="$REPO_ROOT/build/sdk-${ARCH}"
 rm -rf "$SDK_WORK"
 mkdir -p "$SDK_WORK"
 echo "[sdk] extracting $SDK_TARBALL"
-tar xJf "$SDK_CACHE/$SDK_TARBALL" -C "$SDK_WORK" --strip-components=1
+case "$SDK_TARBALL" in
+    *.tar.zst)
+        # snapshot SDK 是 zstd 压缩 — 确保 zstd 在 (tar --zstd 要它)。
+        command -v zstd >/dev/null 2>&1 || sudo apt-get install -y zstd || true
+        tar --zstd -xf "$SDK_CACHE/$SDK_TARBALL" -C "$SDK_WORK" --strip-components=1
+        ;;
+    *)
+        tar xJf "$SDK_CACHE/$SDK_TARBALL" -C "$SDK_WORK" --strip-components=1
+        ;;
+esac
 
 # OpenWRT SDK 需要 host 装 build deps. ubuntu-22.04 GitHub runner 大多
 # 自带, 装个 fallback list 防漏.
@@ -551,36 +580,38 @@ set -e
 
 echo "[sdk] make exit code: $MAKE_EXIT"
 
-# .ipk 在 bin/packages/<arch>/base/. 不在 → make 真 failed.
-IPK_FILES=$(find bin/packages -name 'sc-station-*.ipk' 2>/dev/null)
-if [ -z "$IPK_FILES" ]; then
-    echo "ERROR: 没找到 .ipk 产物 (make exit=$MAKE_EXIT)" >&2
-    find bin -name '*.ipk' 2>/dev/null >&2 || echo "  (bin/ 下没任何 .ipk)" >&2
+# 产物扩展名: opkg=.ipk, apk(snapshot)=.apk。
+PKG_EXT="ipk"; [ "$IS_APK" = "1" ] && PKG_EXT="apk"
+
+# 包在 bin/packages/<arch>/base/. 不在 → make 真 failed.
+PKG_FILES=$(find bin/packages -name "sc-station-*.${PKG_EXT}" 2>/dev/null)
+if [ -z "$PKG_FILES" ]; then
+    echo "ERROR: 没找到 .${PKG_EXT} 产物 (make exit=$MAKE_EXIT)" >&2
+    find bin -name "*.${PKG_EXT}" 2>/dev/null >&2 || echo "  (bin/ 下没任何 .${PKG_EXT})" >&2
     exit 1
 fi
 
-# .ipk 出来了, build 算 success. make 返非零是 sub-step warning 误报.
+# 产物出来了, build 算 success. make 返非零是 sub-step warning 误报.
 if [ "$MAKE_EXIT" != "0" ]; then
-    echo "[sdk] note: make returned exit=$MAKE_EXIT but .ipk produced — treating as success"
+    echo "[sdk] note: make returned exit=$MAKE_EXIT but .${PKG_EXT} produced — treating as success"
 fi
 
-echo "[sdk] copying .ipk to release/"
-cp $IPK_FILES "$REPO_ROOT/release/"
+echo "[sdk] copying .${PKG_EXT} to release/"
+cp $PKG_FILES "$REPO_ROOT/release/"
 ls -la "$REPO_ROOT/release/"
 cd "$REPO_ROOT"
 
 # ---- Output ---------------------------------------------------------------
-# 实际 .ipk 命名是 sc-station-<station>_<version>-<release>_<arch>.ipk
-# 或者 _all.ipk (Makefile 没声明 PKG_ARCH 时 OpenWRT 标 Architecture: all,
-# Go static binary 用 _all 实际能跑只要 host arch 跟 build arch 一致 — 错
-# arch 会装上但跑不了, 留 phase 3 PKG_ARCH 修).
-# Pattern: sc-station-<station>_*.ipk — station name 唯一区分.
-OUT=$(ls -t "$REPO_ROOT/release/sc-station-${NAME}_"*.ipk 2>/dev/null | head -1)
+# opkg: sc-station-<station>_<version>-<release>_<arch>.ipk (或 _all.ipk)
+# apk : sc-station-<station>-<version>-r<release>.apk (分隔符 '-')
+# 都用 sc-station-<station>* 前缀匹配 (station slug 唯一区分)。
+OUT=$(ls -t "$REPO_ROOT/release/sc-station-${NAME}"*".${PKG_EXT}" 2>/dev/null | head -1)
 
 if [ -n "$OUT" ] && [ -f "$OUT" ]; then
     echo "[done] $OUT ($(stat -c '%s' "$OUT") bytes)"
+    [ "$IS_APK" = "1" ] && echo "[done] apk 装机: 上传到路由器后 \`apk add --allow-untrusted /tmp/$(basename "$OUT")\`"
 else
-    echo "ERROR: 找不到 .ipk 输出" >&2
+    echo "ERROR: 找不到 .${PKG_EXT} 输出" >&2
     ls -la "$REPO_ROOT/release/" >&2
     exit 1
 fi
