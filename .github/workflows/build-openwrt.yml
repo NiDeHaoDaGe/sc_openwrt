@@ -1,0 +1,68 @@
+name: Build sc_openwrt (sc-station)
+
+# 手动构建 sc-station OpenWrt 包。Actions 页点 "Run workflow", 选 station + arch:
+#   aarch64_cortex-a53 = ImmortalWRT snapshot (rockchip/armv8 等) —— **apk** 包,
+#                        装机: `apk add --allow-untrusted /tmp/xxx.apk`
+#   aarch64_generic    = OpenWrt 23.05 armsr/armv8 —— **opkg** .ipk (`opkg install`)
+#   x86_64             = OpenWrt 23.05 x86/64 —— **opkg** .ipk
+# 编完在该 run 页面底部 Artifacts 下载 .apk/.ipk。
+#
+# 手动 only —— SDK 下载 + 编译耗时, 只在要出包时跑。
+
+on:
+  workflow_dispatch:
+    inputs:
+      station:
+        description: 'Station (品牌)'
+        required: true
+        default: kmlab
+        type: choice
+        options:
+          - kmlab
+          - scloud
+          - mantouyun
+          - cucucloud
+          - 69cloud
+          - 502cloud
+          - 22cloud
+          - 77wiz
+      arch:
+        description: 'Arch / 包格式'
+        required: true
+        default: aarch64_cortex-a53
+        type: choice
+        options:
+          - aarch64_cortex-a53
+          - aarch64_generic
+          - x86_64
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      # sc-crypto (x-salt/AES-GCM 加密助手) 是 Go, 加密站点 (encryptRequests:true,
+      # 如 kmlab) 构建时要交叉编译它。build-station.sh 会在缺 go 时 exit, 这里装好。
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: '1.24'
+
+      # build-station.sh 自己装其余 host 依赖 (build-essential / zstd 等) + 下
+      # OpenWrt/ImmortalWRT SDK + mihomo binary + feeds, 然后 make 出 .ipk/.apk
+      # 到 release/。ubuntu-22.04 跟脚本里假设的 runner 一致。
+      - name: Build ${{ inputs.station }} (${{ inputs.arch }})
+        run: bash tools/build-station.sh "${{ inputs.station }}" "${{ inputs.arch }}"
+
+      - name: Upload package (.apk / .ipk)
+        uses: actions/upload-artifact@v4
+        with:
+          name: sc-station-${{ inputs.station }}-${{ inputs.arch }}
+          path: release/sc-station-*
+          retention-days: 30
+          if-no-files-found: error
