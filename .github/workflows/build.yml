@@ -4,8 +4,8 @@ name: Build sc_openwrt (.ipk / .apk)
 # 失败隔离。产物作为 **artifact 上传到该 run 页面** (Actions → 这次 run → 底部
 # Artifacts 直接下 zip, 比去 Releases 翻方便)。命名 openwrt-<station>_<ver>-<rel>_<arch>
 # (友好名, 一看就知道站点/版本/架构)。
-#   x86_64 / aarch64_generic = OpenWrt 23.05, opkg **.ipk**
-#   aarch64_cortex-a53       = ImmortalWRT snapshot rockchip/armv8, apk **.apk**
+#   x86_64 / aarch64_generic        = OpenWrt 23.05, opkg **.ipk**
+#   x86_64_apk / aarch64_cortex-a53 = ImmortalWRT snapshot (x86/64, rockchip), apk **.apk**
 # build-station.sh 按 arch 决定 .ipk/.apk (PKG_EXT) + 重命名 + 把 artifact 名写进
 # $GITHUB_OUTPUT。Actions 页 "Run workflow" 选 station + arch, 编完在该 run 页底部下 zip。
 # **artifact 保留 3 天自动过期** —— 它占账号存储配额 (跟 Actions 分钟数是两码事),
@@ -32,7 +32,7 @@ on:
           - 22cloud
           - 77wiz
       arch:
-        description: 'arch (x86_64/aarch64_generic=opkg .ipk; aarch64_cortex-a53=apk .apk)'
+        description: 'arch: x86_64/aarch64_generic=opkg .ipk; x86_64_apk/aarch64_cortex-a53=apk .apk'
         required: true
         # **default = all** —— 之前 default 是 x86_64, 用户跑 workflow
         # 不改下拉就只出 x86 包, 其他 arch 永远不被打包出来。改 all 让默认
@@ -42,6 +42,7 @@ on:
         options:
           - all
           - x86_64
+          - x86_64_apk
           - aarch64_generic
           - aarch64_cortex-a53
 
@@ -70,7 +71,7 @@ jobs:
             stations='["${{ inputs.station }}"]'
           fi
           if [ "${{ inputs.arch }}" = "all" ]; then
-            arches='["x86_64","aarch64_generic","aarch64_cortex-a53"]'
+            arches='["x86_64","x86_64_apk","aarch64_generic","aarch64_cortex-a53"]'
           else
             arches='["${{ inputs.arch }}"]'
           fi

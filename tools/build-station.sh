@@ -315,7 +315,7 @@ case "$ARCH" in
     # GOAMD64=v3 (要 AVX2 等新指令集), 软路由/老 CPU/VM 不支持 → 一跑就报
     # "can only be run on AMD64 processors with v3 microarchitecture"。
     # compatible = v1 baseline, 所有 x86_64 都能跑 (跟 Win7 同款决策)。
-    x86_64)              MIHOMO_ARCH=amd64-compatible ;;
+    x86_64|x86_64_apk)   MIHOMO_ARCH=amd64-compatible ;;
     aarch64_*)           MIHOMO_ARCH=arm64 ;;
     arm_cortex-a9_neon|arm_cortex-a15_neon-vfpv4)
                          MIHOMO_ARCH=armv7 ;;
@@ -368,13 +368,29 @@ case "$ARCH" in
         GCC_VER="gcc-14.3.0_musl"
         IS_APK=1
         ;;
+    x86_64_apk)
+        # ImmortalWRT x86/64 snapshot —— 包管理器是 **apk** (新版 OpenWrt 24.x /
+        # snapshot 用 apk 不用 opkg)。x86 软路由 / VM 刷了 snapshot 的用这个。SDK 走
+        # ImmortalWRT snapshot (.tar.zst), make 产 .apk; 装机 apk add --allow-untrusted。
+        # 跟上面 x86_64 (opkg 23.05 .ipk) 同 CPU, 区别只是包管理器 / 固件版本。
+        TARGET_DIR="x86/64"
+        TARGET_DASH="x86-64"
+        GCC_VER="gcc-14.3.0_musl"   # fallback; 实际从 sha256sums 发现
+        IS_APK=1
+        ;;
     *) echo "unknown arch $ARCH — 加 mapping (见 build-station.sh case)" >&2; exit 1 ;;
 esac
 
 if [ "$IS_APK" = "1" ]; then
     # ImmortalWRT snapshot SDK (.tar.zst, apk-based) —— snapshot 无版本号目录。
-    SDK_TARBALL="immortalwrt-sdk-${TARGET_DASH}_${GCC_VER}.Linux-x86_64.tar.zst"
-    SDK_URL="https://downloads.immortalwrt.org/snapshots/targets/${TARGET_DIR}/${SDK_TARBALL}"
+    # snapshot 的 gcc 版本会随快照变 (x86/64 与 rockchip 可能不同, 也会定期 bump),
+    # 写死 SDK 文件名迟早 404 → **从该 target 的 sha256sums 发现实际 SDK 文件名**;
+    # 发现失败 (网络) 才回落写死名 (GCC_VER)。
+    SDK_BASE="https://downloads.immortalwrt.org/snapshots/targets/${TARGET_DIR}"
+    SDK_TARBALL=$(curl -fsSL --max-time 20 "${SDK_BASE}/sha256sums" 2>/dev/null \
+        | grep -oE 'immortalwrt-sdk-[^ ]+\.Linux-x86_64\.tar\.zst' | head -1)
+    [ -n "$SDK_TARBALL" ] || SDK_TARBALL="immortalwrt-sdk-${TARGET_DASH}_${GCC_VER}.Linux-x86_64.tar.zst"
+    SDK_URL="${SDK_BASE}/${SDK_TARBALL}"
 else
     SDK_TARBALL="openwrt-sdk-${OPENWRT_RELEASE}-${TARGET_DASH}_${GCC_VER}.Linux-x86_64.tar.xz"
     SDK_URL="https://downloads.openwrt.org/releases/${OPENWRT_RELEASE}/targets/${TARGET_DIR}/${SDK_TARBALL}"
@@ -506,7 +522,7 @@ if [ "$ENCRYPT_REQUESTS" = "true" ]; then
     }
     # OpenWRT arch → Go GOARCH/GOARM/GOMIPS。
     case "$ARCH" in
-        x86_64)            CRYPTO_GOARCH=amd64;  CRYPTO_GOARM=''; CRYPTO_GOMIPS='' ;;
+        x86_64|x86_64_apk) CRYPTO_GOARCH=amd64;  CRYPTO_GOARM=''; CRYPTO_GOMIPS='' ;;
         aarch64_*)         CRYPTO_GOARCH=arm64;  CRYPTO_GOARM=''; CRYPTO_GOMIPS='' ;;
         arm_cortex-a9_neon|arm_cortex-a15_neon-vfpv4|arm_cortex-a7_neon-vfpv4|arm_cortex-a7)
                            CRYPTO_GOARCH=arm;    CRYPTO_GOARM=7;  CRYPTO_GOMIPS='' ;;
