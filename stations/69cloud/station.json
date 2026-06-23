@@ -16,5 +16,6 @@
     "https://111.69jiasu.cc"
   ],
   "secPassword": "33877516d8d79effafa5ffea5bf80daaa4922156005d1fb0",
+  "encryptRequests": true,
   "crispWebsiteId": "e00f207d-1f50-4fb5-b977-b7441c244d68"
 }
