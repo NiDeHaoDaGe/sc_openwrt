@@ -235,7 +235,11 @@ function scTestDelay() {
             msg.textContent = '✅ 测速完成';
         }).catch(function(){ msg.textContent = '测速失败'; });
 }
-scLoadNodes();
+// 进页面就带重试轮询 (不是一拉到空就放弃) —— 登录 / "保存并应用" / 启动后页面
+// 重载时 mihomo 才刚被 (重)启动, /proxies 要几秒~十几秒才 ready。retriesLeft=0
+// 的旧写法一拉到空就显示"无可选节点", 用户得反复刷新页面碰运气才看到节点
+// (实测反馈)。给 15 次 × 2s = 30s 轮询窗口, ready 立即显示, 不用手动刷。
+scLoadNodes(15);
 </script>
 ]], proxies_url, select_url, delay_url)
 end

@@ -198,6 +198,17 @@ Acceptance: GitHub Release 页有 N×M 份 .ipk (N stations × M arches), 用
     - ⚠️ 真机未验 (5.1.2-9): 需验**升级**场景 (老 conffile + 装新包 → `uci show
       sc-station` 里 encrypt_requests/端点已刷新成当前 build 值 + auth_token 仍在) +
       kmlab 升级后登录不再 404 + 装包对话框不再弹 "错误"。
+    - **(5.1.2-10) 节点选择器要多次刷新页面才出现节点的修复**: overview.lua 初次进
+      页面 `scLoadNodes()` 用 retriesLeft=0 (一拉 /proxies 到空就显示"无可选节点"),
+      但登录 / "保存并应用" / 启动后页面重载时 mihomo 才刚 (重)启动, /proxies 要几秒~
+      十几秒才 ready → 用户得反复刷新页面碰运气 (用户报"已获取但刷新没节点")。改初次
+      `scLoadNodes(15)` 带 30s 轮询 (重试逻辑早有, 刷新按钮就用 15, 只初次加载漏了)。
+      ⚠️ 若节点**始终**不出现 (非"慢") = mihomo 没稳定起来 (查 `logread -e sc-station`,
+      多半架构不符 / 配置炸 / 端口占用)。
+    - **69cloud (及同款) `encryptRequests` 缺失**: 服务端 `ENCRYPTED_REQUEST_ONLY=true`
+      但 station.json 没 `encryptRequests:true` → 客户端明文请求被反扫描 404 (跟 kmlab
+      5.1.2-6 同款漏配, 用户实测关掉服务端加密即可登录)。决策待定: 加 encryptRequests
+      (全端重 build, 保留服务端反扫描) vs 服务端保持关 (省事, 失反扫描)。
 
 Acceptance: 三个不同硬件 + 至少一个用户社区 (V2EX / TG 群) 反馈 "装
 上能用 + 速度对", 标 phase 4 done.

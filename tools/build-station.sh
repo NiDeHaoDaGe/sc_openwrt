@@ -295,7 +295,14 @@ VERSION="${VERSION:-5.1.2}"
 #       附带: sc-station.init 生命周期/状态信息 echo>&2 → logger (sc_log), 不再在装包
 #       时被包管理器当 "错误" 显示 (用户报装 69cloud 弹 "disabled in UCI"/"controller
 #       未就绪", 其实是正常状态/fail-open, 现进 logread 不污染装包对话框)。
-RELEASE="${RELEASE:-9}"
+#   5.1.2-10 = **节点选择器进页面要多次刷新才出现节点的修复**: overview.lua 初次
+#       进页面调 scLoadNodes() 用的 retriesLeft=0 (一拉 /proxies 到空就放弃显示
+#       "无可选节点")。但登录 / "保存并应用" / 启动后页面重载时 mihomo 才刚被
+#       (重)启动, controller /proxies 要几秒~十几秒才 ready → 用户得反复刷新页面
+#       碰运气才看到节点 (用户报"显示已获取但刷新没节点, 多次刷新才出现")。改: 初次
+#       scLoadNodes(15) 带 15×2s=30s 轮询 (重试逻辑早有, 刷新按钮 scRefreshSub 就用
+#       15, 只是初次加载漏了带)。ready 立即显示, 不用手动刷。
+RELEASE="${RELEASE:-10}"
 
 # mihomo binary 命名: GitHub MetaCubeX/mihomo release 用 arch tag.
 # build-linux.yml (sc_linux) v1.19.24 实测过, 我们用同款.
