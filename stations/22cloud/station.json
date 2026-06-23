@@ -16,5 +16,6 @@
     "https://111.22jsq.cc"
   ],
   "secPassword": "33877516d8d79effafa5ffea5bf80daaa4922156005d1fb0",
+  "encryptRequests": true,
   "crispWebsiteId": "4dc362ad-7fb8-41b5-aa73-202d10264919"
 }

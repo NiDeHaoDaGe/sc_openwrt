@@ -16,5 +16,6 @@
     "https://111.77wiz.cc"
   ],
   "secPassword": "33877516d8d79effafa5ffea5bf80daaa4922156005d1fb0",
+  "encryptRequests": true,
   "crispWebsiteId": "d4b676a8-d75c-41de-b3ca-492339236901"
 }

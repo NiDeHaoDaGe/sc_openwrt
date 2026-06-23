@@ -16,5 +16,6 @@
     "https://11.mantouyun.xyz"
   ],
   "secPassword": "33877516d8d79effafa5ffea5bf80daaa49jis56005d1fb0",
+  "encryptRequests": true,
   "crispWebsiteId": "36eeda47-3c28-48e0-b5db-e8469d1f88d4"
 }

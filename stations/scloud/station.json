@@ -16,5 +16,6 @@
     "https://1.fzdwd.top"
   ],
   "secPassword": "33877516d8d79effafa5ffea5bf80daaa4900956005d1fb0",
+  "encryptRequests": true,
   "crispWebsiteId": "5917ab65-04ba-4c4d-829f-92e8f51cc185"
 }
