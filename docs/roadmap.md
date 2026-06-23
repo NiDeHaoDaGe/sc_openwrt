@@ -181,8 +181,10 @@ Acceptance: GitHub Release 页有 N×M 份 .ipk (N stations × M arches), 用
       + kmlab 补 `encryptRequests:true` (km.k 加密中间件); -8 刷新订阅失败真因不再
       被 `2>/dev/null` 吞 + **aarch64_cortex-a53 apk 支持** (ImmortalWRT snapshot
       rockchip/armv8) + **GitHub Actions 手动构建 CI** (`.github/workflows/
-      build-openwrt.yml`, Actions 页选 station+arch 点构建, apk SDK 装
-      `python3-pyelftools`)。
+      build.yml` 矩阵版, Actions 页选 station+arch 点构建, apk SDK 装
+      `python3-pyelftools`; 产物**发 Release** 不用 artifact——artifact 占账号存储
+      配额高频构建会塞满; `build.yml` 升级成 apk+ipk 矩阵后删了临时的
+      `build-openwrt.yml`)。
     - **(5.1.2-9) 升级 conffile 保留 → identity 不刷新的修复** ⭐: `/etc/config/
       sc-station` 是 conffile, 用户登录 (写 auth_token) 后 opkg/apk 升级**保留旧
       值** → 新 build 烧的端点 / `encrypt_requests` **在升级机器上不生效**。最坑

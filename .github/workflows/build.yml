@@ -1,12 +1,15 @@
-name: Build OpenWRT .ipk
+name: Build sc_openwrt (.ipk / .apk)
 
-# Per-(station, arch) OpenWRT .ipk build. matrix fanout — 每个 (station,
-# arch) 一个独立 job + 独立 artifact, 失败隔离, 用户下载到的每个 zip
-# 只含一个 .ipk (而不是把所有 station × arch 混打一个大 zip).
+# Per-(station, arch) 构建, matrix fanout — 每个 (station, arch) 一个独立 job,
+# 失败隔离。产物**发布到 GitHub Release** (tag build-<station>-<arch>), 不用
+# upload-artifact (artifact 占账号存储配额, 跟 Actions 分钟数是两码事, 高频构建
+# 几天堆满 → "Artifact storage quota has been hit")。
+#   x86_64 / aarch64_generic = OpenWrt 23.05, opkg **.ipk**
+#   aarch64_cortex-a53       = ImmortalWRT snapshot rockchip/armv8, apk **.apk**
+# build-station.sh 按 arch 自动决定 .ipk/.apk (PKG_EXT), release glob sc-station-*
+# 两种都匹配。Actions 页 "Run workflow" 选 station + arch, 编完去 Releases 下载。
 #
-# Linux runner 免费, 不像 mac runner 10× 计费 — 理论上可以 push 自动
-# trigger, 但 phase 0/1 阶段先 manual only. phase 3 真出 Release 时考虑
-# tag-triggered auto build.
+# Linux runner 免费 — 仍 manual only (workflow_dispatch), 出包时才点。
 
 on:
   workflow_dispatch:
@@ -27,10 +30,10 @@ on:
           - 22cloud
           - 77wiz
       arch:
-        description: 'Target arch (x86_64 = 软路由 VM, aarch64_generic = ARM64 路由)'
+        description: 'arch (x86_64/aarch64_generic=opkg .ipk; aarch64_cortex-a53=apk .apk)'
         required: true
         # **default = all** —— 之前 default 是 x86_64, 用户跑 workflow
-        # 不改下拉就只出 x86 .ipk, ARM 永远不被打包出来。改 all 让默认
+        # 不改下拉就只出 x86 包, 其他 arch 永远不被打包出来。改 all 让默认
         # 行为出全 arch, 想单 arch 再手动选下拉。
         default: 'all'
         type: choice
@@ -38,6 +41,7 @@ on:
           - all
           - x86_64
           - aarch64_generic
+          - aarch64_cortex-a53
 
 permissions:
   contents: write
@@ -64,7 +68,7 @@ jobs:
             stations='["${{ inputs.station }}"]'
           fi
           if [ "${{ inputs.arch }}" = "all" ]; then
-            arches='["x86_64","aarch64_generic"]'
+            arches='["x86_64","aarch64_generic","aarch64_cortex-a53"]'
           else
             arches='["${{ inputs.arch }}"]'
           fi
@@ -98,26 +102,45 @@ jobs:
         with:
           go-version: 'stable'
 
+      # OpenWrt/ImmortalWRT SDK host 依赖。aarch64_cortex-a53 的 rockchip SDK 带
+      # uboot-rockchip, 其 prereq 要 python3-pyelftools, 不装则 make prereq Error 1;
+      # zstd 解 snapshot SDK 的 .tar.zst。opkg arch (armsr/x86) 用不到也无害。
+      - name: Install OpenWrt SDK build deps
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            build-essential ccache file gawk gettext git libelf-dev \
+            libncurses5-dev libncursesw5-dev libssl-dev python3 \
+            python3-setuptools python3-pyelftools rsync unzip wget zstd swig time
+
       - name: Build (OpenWRT SDK)
         # 单 (station, arch), 失败让 step exit 非零 → job fail.
         # matrix fail-fast: false 保证其他 job 继续。
         run: bash tools/build-station.sh "${{ matrix.station }}" "${{ matrix.arch }}"
 
-      - name: Upload .ipk
-        uses: actions/upload-artifact@v4
-        with:
-          # 每个 (station, arch) 一个独立 artifact, 用户下载到的 zip
-          # 里只有一个 .ipk, 不需要从混合包里挑。
-          name: sc-openwrt-${{ matrix.station }}-${{ matrix.arch }}-${{ github.sha }}
-          # build-station.sh 写到 release/sc-station-<station>_*.ipk
-          # (PKG_ARCH 没声明时 OpenWRT 标 _all.ipk, 声明后是 _<arch>.ipk).
-          path: release/sc-station-${{ matrix.station }}_*.ipk
-          if-no-files-found: error
-          retention-days: 14
-
-      # Tag push 自动 attach (phase 3 启用, 现在 manual only 一致策略).
-      # - name: Attach to release
-      #   if: startsWith(github.ref, 'refs/tags/v')
-      #   uses: softprops/action-gh-release@v2
-      #   with:
-      #     files: release/sc-station-${{ matrix.station }}_*.ipk
+      # **发布到 GitHub Release, 不用 upload-artifact** —— artifact 占账号存储配额
+      # (公共库 Actions 分钟免费, 但存储配额是另一个), 高频构建几天堆满 →
+      # "Artifact storage quota has been hit", 且配额每 6-12h 才重算 (删了不立即生效)。
+      # Release 资产不占该配额, 还给每个 station/arch 一个稳定下载链接 (可直接发客户)。
+      # tag = build-<station>-<arch>, 每次重 build 删旧资产再传新的。build-station.sh
+      # 按 arch 出 .ipk 或 .apk, sc-station-<station>* 两种后缀都匹配。
+      - name: Publish package to Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -e
+          PKG=$(ls release/sc-station-${{ matrix.station }}* | head -1)
+          [ -n "$PKG" ] || { echo "::error::no package built in release/"; exit 1; }
+          echo "package: $PKG ($(du -h "$PKG" | cut -f1))"
+          TAG="build-${{ matrix.station }}-${{ matrix.arch }}"
+          if ! gh release view "$TAG" >/dev/null 2>&1; then
+            gh release create "$TAG" \
+              --title "sc-station ${{ matrix.station }} / ${{ matrix.arch }}" \
+              --notes "Latest CI build for ${{ matrix.station }} (${{ matrix.arch }}). Re-run the workflow to refresh this asset."
+          fi
+          # 删该 tag 旧资产 (版本号变文件名会变, 不删越堆越多), 只留最新一个。
+          for a in $(gh release view "$TAG" --json assets --jq '.assets[].name' 2>/dev/null || true); do
+            gh release delete-asset "$TAG" "$a" -y 2>/dev/null || true
+          done
+          gh release upload "$TAG" "$PKG" --clobber
+          echo "::notice::下载 $(basename "$PKG"): https://github.com/${{ github.repository }}/releases/tag/$TAG"

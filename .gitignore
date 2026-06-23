@@ -2,6 +2,7 @@
 release/
 build/
 *.ipk
+*.apk
 *.tar.gz
 
 # mihomo binary — phase 3 之前 CI 不 fetch (没装 build 这一步),
