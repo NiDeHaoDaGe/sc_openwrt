@@ -111,6 +111,13 @@ define Package/$(PKG_NAME)/install
 	$(INSTALL_DIR) $(1)/usr/lib/sc-station
 	$(INSTALL_BIN) ./files/sc-api.sh $(1)/usr/lib/sc-station/sc-api.sh
 
+	# 站点身份 (brand / 端点 / 加密开关) — build-station.sh 生成。**装到
+	# /usr/lib 而非 /etc/config = 不是 conffile, 每次升级必覆盖**。postinst 据此
+	# uci set 刷新 /etc/config/sc-station: 后者是 conffile, 用户登录改过后升级会
+	# 保留旧值, 新 build 的端点 / encrypt_requests 否则不生效 → 加密站点 (kmlab)
+	# 升级后仍按明文登录被中间件反扫描 404 (用户实测 5.1.2-7 还是 404)。
+	$(INSTALL_DATA) ./files/station.env $(1)/usr/lib/sc-station/station.env
+
 	# TPROXY nftables 规则 + geodata → mihomo working dir /etc/sc-station/
 	# (sc-station.init 的 SC_NFT / mihomo `-d` 目录)。geodata-mode: true 用 .dat,
 	# build-station.sh fetch 进 ./files/geodata/ (不让 mihomo 启动时下载 = 修
@@ -154,6 +161,28 @@ define Package/$(PKG_NAME)/postinst
 #!/bin/sh
 [ -n "$${IPKG_INSTROOT}" ] || {
 	# 不在 sysupgrade 路径才操作 (sysupgrade 时 SDK 自己处理 init).
+	#
+	# **每次 (重)装刷新站点身份到 UCI** —— /etc/config/sc-station 是 conffile,
+	# 用户登录 (写 auth_token) / 改设置后, opkg|apk 升级会**保留旧值**, 新 build
+	# 烧的端点 / encrypt_requests 否则不生效。最坑的是加密站点 (kmlab km.k):
+	# 旧包没 encrypt_requests, 升级保留旧 conffile → 登录仍走明文 → 反扫描中间件
+	# 返 404 (用户实测 "5.1.2-7 还是 404")。station.env 不是 conffile (每次必覆盖),
+	# 这里 source 它逐字段 uci set 刷新 identity, **保留用户态** (auth_token /
+	# enabled / selected_node / user_email 不动)。明文站点也受益 (端点变更生效)。
+	if [ -f /usr/lib/sc-station/station.env ]; then
+		. /usr/lib/sc-station/station.env
+		if [ -n "$$SC_STATION" ]; then
+			uci -q set sc-station.config.brand="$$SC_BRAND"
+			uci -q set sc-station.config.station="$$SC_STATION"
+			uci -q set sc-station.config.panel_url="$$SC_PANEL_URL"
+			uci -q set sc-station.config.oss_urls="$$SC_OSS_URLS"
+			uci -q set sc-station.config.api_endpoints="$$SC_API_ENDPOINTS"
+			uci -q set sc-station.config.panel_endpoints="$$SC_PANEL_ENDPOINTS"
+			uci -q set sc-station.config.sec_password="$$SC_SEC_PASSWORD"
+			uci -q set sc-station.config.encrypt_requests="$$SC_ENCRYPT_REQUESTS"
+			uci -q commit sc-station
+		fi
+	fi
 	/etc/init.d/sc-station enable
 	# 不 auto-start — 用户去 LuCI 配 订阅 才启. 跟 OpenClash 一致.
 	echo "sc-station installed. Configure via LuCI → Network → SCloud VPN."

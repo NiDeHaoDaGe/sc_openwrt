@@ -42,6 +42,13 @@ uci_get() {
     uci -q get "sc-station.config.$1" 2>/dev/null
 }
 
+# 生命周期 / 状态信息走 logger (SSH 用 `logread -e sc-station` 查) — **不再 echo
+# 到 stderr**: postinst `enable` / config 变更在装包时会触发一次 start, 这些 stderr
+# 行会被 opkg / LuCI 软件包管理器当 "错误" 显示给用户 (实测装 69cloud 弹
+# "disabled in UCI" / "controller 未就绪"), 其实都是正常状态 / fail-open 提示, 不是
+# 装包失败。logger 既进 logread 又不污染装包对话框 / LuCI 状态。
+sc_log() { logger -t sc-station "$@"; }
+
 # 内核能不能跑 nft TPROXY? `nft` 命令在 + tproxy 表达式被内核接受 → 0 (支持);
 # 否则 1 → 回退 mihomo 内置 TUN (auto-route), 跟 OpenClash 在无 nft_tproxy 内核上的
 # Fake-IP TUN 模式一致。探测用一张**临时表**, 规则只匹配 TEST-NET (192.0.2.1:1)
@@ -82,7 +89,7 @@ prepare_config() {
 
     mkdir -p "$SC_CONFIG_DIR" "$SC_LOG_DIR"
     [ -s "$raw" ] || {
-        echo "sc-station: 节点配置 $raw 不存在, 先在 LuCI 登录拉节点" >&2
+        sc_log "节点配置 $raw 不存在, 先在 LuCI 登录拉节点"
         return 1
     }
 
@@ -264,7 +271,7 @@ cleanup_redirect() {
 
 setup_redirect() {
     command -v iptables >/dev/null 2>&1 || {
-        echo "sc-station: 没有 iptables 命令, redirect (兼容) 模式装不了规则 (fail-open)。" >&2
+        sc_log "没有 iptables 命令, redirect (兼容) 模式装不了规则 (fail-open)。"
         return 1
     }
     cleanup_redirect                           # 先清残留 (幂等)
@@ -370,7 +377,7 @@ start_service() {
 
     enabled=$(uci_get enabled)
     [ "$enabled" = "1" ] || {
-        echo "sc-station: disabled in UCI" >&2
+        sc_log "disabled in UCI"
         # **enabled=0 时强制清理** —— LuCI 关"启用"开关触发 reload, procd 停了
         # mihomo instance 但**不调 stop_service**, 导致 nft/ip rule 残留 → LAN
         # 流量被死规则抓去 tproxy 到已停的 mihomo → 全断网 (真机实测: 关闭后 nft/
@@ -380,7 +387,7 @@ start_service() {
     }
 
     [ -s "$SC_SUBSCRIBE" ] || {
-        echo "sc-station: 没有节点配置 ($SC_SUBSCRIBE), 先在 LuCI 登录" >&2
+        sc_log "没有节点配置 ($SC_SUBSCRIBE), 先在 LuCI 登录"
         return 1
     }
 
@@ -390,8 +397,7 @@ start_service() {
     prepare_config "$mixed_port" "$controller_port" || return 1
 
     [ -x "$SC_BIN" ] || {
-        echo "sc-station: $SC_BIN not found or not executable" >&2
-        echo "  (build-station.sh 应该 fetch mihomo 到 $SC_BIN)" >&2
+        sc_log "$SC_BIN not found or not executable (build-station.sh 应 fetch mihomo 到 $SC_BIN)"
         return 1
     }
 
@@ -429,7 +435,7 @@ service_started() {
 
     if [ $i -ge 15 ]; then
         # controller 没就绪 → **不装规则** (装上抓不住 = LAN 全断), fail-open 直连。
-        echo "sc-station: mihomo controller 未就绪, 跳过 TPROXY 规则 (fail-open)" >&2
+        sc_log "mihomo controller 未就绪, 跳过 TPROXY 规则 (fail-open)"
         cleanup_rules
         return 0
     fi
@@ -439,29 +445,29 @@ service_started() {
             # data plane ①: nft TPROXY (TCP+UDP)。
             nft -f "$SC_NFT" 2>/dev/null
             if ! nft list table inet sc_station >/dev/null 2>&1; then
-                echo "sc-station: nft TPROXY 表加载失败 (内核缺 nft_tproxy)。已 fail-open。" >&2
+                sc_log "nft TPROXY 表加载失败 (内核缺 nft_tproxy)。已 fail-open。"
                 cleanup_rules
                 return 0
             fi
             setup_bypass                   # 填 LAN bypass 白名单 element
             setup_output_chain             # route_self 开时加本机 output 链
             setup_iproute                  # 装策略路由
-            echo "sc-station: 已用 nft TPROXY 接管 LAN" >&2 ;;
+            sc_log "已用 nft TPROXY 接管 LAN" ;;
         redirect)
             # data plane ②: iptables nat REDIRECT (兼容模式, 只 TCP)。不动默认路由,
             # 装失败/停服务都不会整机断网 (跟 OpenClash 兼容模式一致)。
             if ! setup_redirect; then
-                echo "sc-station: redirect 规则装失败, 已 fail-open (不接管)。" >&2
+                sc_log "redirect 规则装失败, 已 fail-open (不接管)。"
                 cleanup_rules
                 return 0
             fi
-            echo "sc-station: 已用 iptables REDIRECT (兼容模式) 接管 LAN TCP" >&2 ;;
+            sc_log "已用 iptables REDIRECT (兼容模式) 接管 LAN TCP" ;;
         tun)
             # data plane ③: mihomo 内置 TUN + auto-route (用户显式 proxy_mode=tun)。
             # mihomo 启动时已自建 utun + 装好 0.0.0.0/0 路由, 这里不装规则。
-            echo "sc-station: 已用 mihomo 内置 TUN 接管 LAN (auto-route)" >&2
+            sc_log "已用 mihomo 内置 TUN 接管 LAN (auto-route)"
             [ -c /dev/net/tun ] || \
-                echo "sc-station: 警告 — /dev/net/tun 缺失, TUN 起不来 (需 kmod-tun)" >&2 ;;
+                sc_log "警告 — /dev/net/tun 缺失, TUN 起不来 (需 kmod-tun)" ;;
     esac
     restore_selected_node                  # 切回上次选的节点 (冷启动恢复, 三模式都做)
 }

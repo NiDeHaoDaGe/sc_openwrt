@@ -14,7 +14,7 @@
 | Core | mihomo (Meta) | 跟 sc_*/client 复用, Linux build 直接拿过来 (arm / aarch64 / x86_64 / mipsel) |
 | UI tech | LuCI Lua (controller + CBI) + JS (htdocs) | OpenWRT 标准, 跟 OpenClash / luci-app-mihomo 一致, 用户操作熟悉 |
 | 透明代理 | TPROXY (cgroup-aware) 优先, fw_mark + iptables 兼容老 kernel | TPROXY 是 nftables 现代方案, ipv4+ipv6 都支持, 老 kernel/iptables fallback fw_mark |
-| 配置存储 | UCI (`/etc/config/sc-station`) | OpenWRT 标准, LuCI CBI 直接绑定 UCI, 持久化 + 升级保留 |
+| 配置存储 | UCI (`/etc/config/sc-station`) | OpenWRT 标准, LuCI CBI 直接绑定 UCI。**用户态** (auth_token/enabled/selected_node) 升级保留 (conffile); **站点 identity** (端点/加密) 由 postinst 从非-conffile `station.env` 每次 (重)装刷新 (见 5.1.2-9) |
 
 ## 实测后对 decisions 的修正 (2026-06)
 
@@ -176,6 +176,28 @@ Acceptance: GitHub Release 页有 N×M 份 .ipk (N stations × M arches), 用
       不影响登录/连接/接管。动它有前科 (影响 LAN 连通), 留着安全降级。
     - ⚠️ 真机未验: 需在客户那种精简固件上验证装得上 + 登录 (grep/sed 解析) +
       连得通 + 接管流量。
+    - **(5.1.2-4 ~ -8) 加密站点 / 接管模式 / apk**: -4 sc-crypto wrong-arch 报人话
+      不喷 ELF 乱码; -5/-6 无 nft 回退 iptables REDIRECT (兼容模式, 不动默认路由)
+      + kmlab 补 `encryptRequests:true` (km.k 加密中间件); -8 刷新订阅失败真因不再
+      被 `2>/dev/null` 吞 + **aarch64_cortex-a53 apk 支持** (ImmortalWRT snapshot
+      rockchip/armv8) + **GitHub Actions 手动构建 CI** (`.github/workflows/
+      build-openwrt.yml`, Actions 页选 station+arch 点构建, apk SDK 装
+      `python3-pyelftools`)。
+    - **(5.1.2-9) 升级 conffile 保留 → identity 不刷新的修复** ⭐: `/etc/config/
+      sc-station` 是 conffile, 用户登录 (写 auth_token) 后 opkg/apk 升级**保留旧
+      值** → 新 build 烧的端点 / `encrypt_requests` **在升级机器上不生效**。最坑
+      的是 kmlab: 5.1.2-6 才给它加 `encrypt_requests=1`, 老用户升级保留旧 conffile
+      → 登录仍走明文 → km.k 加密中间件反扫描返 **404** (用户报 "5.1.2-7 还是
+      404")。修: build-station.sh 另写**非 conffile** `files/station.env` (identity:
+      brand/端点/sec_password/encrypt_requests), Makefile 装到 `/usr/lib/sc-station/
+      station.env` (每次升级必覆盖), **postinst 每次 (重)装 source 它 `uci set`
+      刷新 identity 到 UCI**, 保留用户态。已 404 客户装这版即自愈。附带:
+      sc-station.init 生命周期/状态信息 `echo>&2` → `logger` (`sc_log`), 不再在装包
+      时被包管理器当 "错误" 显示 (用户报装 69cloud 弹 "disabled in UCI" /
+      "controller 未就绪", 其实是正常状态 / fail-open, 现进 `logread`)。
+    - ⚠️ 真机未验 (5.1.2-9): 需验**升级**场景 (老 conffile + 装新包 → `uci show
+      sc-station` 里 encrypt_requests/端点已刷新成当前 build 值 + auth_token 仍在) +
+      kmlab 升级后登录不再 404 + 装包对话框不再弹 "错误"。
 
 Acceptance: 三个不同硬件 + 至少一个用户社区 (V2EX / TG 群) 反馈 "装
 上能用 + 速度对", 标 phase 4 done.

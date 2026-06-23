@@ -284,7 +284,18 @@ VERSION="${VERSION:-5.1.2}"
 #       vs"有 body 无 proxies(套餐/订阅为空)"。(诊断 kmlab rockchip/armv8 登录OK 但无
 #       subscribe.yaml: 内核装在 /usr/bin/sccore 没缺, km.k 加密不背锅, 是订阅数据链
 #       静默失败 + 错误被吞看不到。真因待客户重 build 5.1.2-8 后看 LuCI 提示。)
-RELEASE="${RELEASE:-8}"
+#   5.1.2-9 = **kmlab 升级后仍 404 的真因 = conffile 保留**: /etc/config/sc-station
+#       是 conffile, 用户登录写过 auth_token 后, opkg|apk 升级**保留旧 conffile** →
+#       5.1.2-6 给 kmlab 新加的 encrypt_requests=1 在升级机器上不生效 → 登录仍走明文
+#       → km.k 加密中间件反扫描返 404 (用户报 "5.1.2-7 还是 404")。修: build-station.sh
+#       另写**非 conffile** 的 files/station.env (identity: brand/端点/sec_password/
+#       encrypt_requests), Makefile 装到 /usr/lib/sc-station/station.env (每次升级必
+#       覆盖), postinst 每次 (重)装 source 它 uci set 刷新 identity 到 UCI, 保留用户态
+#       (auth_token/enabled/selected_node)。已 404 的客户装这版即自愈。
+#       附带: sc-station.init 生命周期/状态信息 echo>&2 → logger (sc_log), 不再在装包
+#       时被包管理器当 "错误" 显示 (用户报装 69cloud 弹 "disabled in UCI"/"controller
+#       未就绪", 其实是正常状态/fail-open, 现进 logread 不污染装包对话框)。
+RELEASE="${RELEASE:-9}"
 
 # mihomo binary 命名: GitHub MetaCubeX/mihomo release 用 arch tag.
 # build-linux.yml (sc_linux) v1.19.24 实测过, 我们用同款.
@@ -432,6 +443,25 @@ if ! grep -q '^\toption encrypt_requests ' "$BUILD_DIR/files/sc-station.config";
     sed -i "/^\toption station '/a\\
 \toption encrypt_requests '${ENCRYPT_FLAG}'" "$BUILD_DIR/files/sc-station.config"
 fi
+
+# 站点身份 (identity) 再写一份**非 conffile** 的 station.env → /usr/lib/sc-station/。
+# /etc/config/sc-station 是 conffile: opkg|apk 升级时若用户改过它 (登录写 auth_token
+# / 改设置), 包管理器**保留旧的**, 上面 sed 进 conffile 的新 identity (尤其
+# encrypt_requests / 端点) 在升级机器上**不生效** → 加密站点 (kmlab km.k) 升级后仍
+# 按明文登录, 被反扫描中间件 404 (用户实测 5.1.2-7 还是 404)。station.env 非 conffile
+# 每次升级必覆盖; Makefile postinst 每次 (重)装都 source 它 `uci set` 刷新 identity,
+# 同时保留用户态。单引号包值 (URL/hex/中文 brand 均不含单引号, 安全)。
+cat > "$BUILD_DIR/files/station.env" <<EOF
+# 自动生成 (build-station.sh) — 站点身份, **非 conffile**, postinst 据此刷新 UCI。
+SC_BRAND='${BRAND}'
+SC_STATION='${NAME}'
+SC_PANEL_URL='${PANEL_URL}'
+SC_OSS_URLS='${OSS_URLS}'
+SC_API_ENDPOINTS='${API_ENDPOINTS}'
+SC_PANEL_ENDPOINTS='${PANEL_ENDPOINTS_CSV}'
+SC_SEC_PASSWORD='${SEC_PASSWORD}'
+SC_ENCRYPT_REQUESTS='${ENCRYPT_FLAG}'
+EOF
 
 # 复制 mihomo binary 到 package files/ (Makefile Build/Compile 验证 +
 # install copy 到 /usr/bin/sccore).
