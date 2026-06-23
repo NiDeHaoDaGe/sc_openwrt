@@ -37,7 +37,7 @@ on:
           - x86_64
 
 permissions:
-  contents: read
+  contents: write   # 发布 .apk/.ipk 到 Release (release 资产不占 artifact 存储配额)
 
 jobs:
   build:
@@ -71,10 +71,28 @@ jobs:
       - name: Build ${{ inputs.station }} (${{ inputs.arch }})
         run: bash tools/build-station.sh "${{ inputs.station }}" "${{ inputs.arch }}"
 
-      - name: Upload package (.apk / .ipk)
-        uses: actions/upload-artifact@v4
-        with:
-          name: sc-station-${{ inputs.station }}-${{ inputs.arch }}
-          path: release/sc-station-*
-          retention-days: 30
-          if-no-files-found: error
+      # **发布到 Release 而不是 upload-artifact** —— artifact 占账号存储配额 (Actions
+      # 分钟数公共库免费, 但**存储配额是另一个**, 高频构建几天就堆满 → "Artifact
+      # storage quota has been hit" 传不上去, 且配额每 6-12h 才重算 (删了也不立即生效)。
+      # Release 资产**不占** artifact 配额, 还给每个 station/arch 一个稳定下载链接
+      # (可直接发给客户)。tag = build-<station>-<arch>, 每次重 build 覆盖该 tag 的资产。
+      - name: Publish package to Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -e
+          PKG=$(ls release/sc-station-* | head -1)
+          [ -n "$PKG" ] || { echo "::error::no package built in release/"; exit 1; }
+          echo "package: $PKG ($(du -h "$PKG" | cut -f1))"
+          TAG="build-${{ inputs.station }}-${{ inputs.arch }}"
+          if ! gh release view "$TAG" >/dev/null 2>&1; then
+            gh release create "$TAG" \
+              --title "sc-station ${{ inputs.station }} / ${{ inputs.arch }}" \
+              --notes "Latest CI build for ${{ inputs.station }} (${{ inputs.arch }}). Re-run the workflow to refresh this asset."
+          fi
+          # 删掉该 tag 旧资产 (版本号变了文件名会变, 不删会越堆越多), 只留最新一个。
+          for a in $(gh release view "$TAG" --json assets --jq '.assets[].name' 2>/dev/null || true); do
+            gh release delete-asset "$TAG" "$a" -y 2>/dev/null || true
+          done
+          gh release upload "$TAG" "$PKG" --clobber
+          echo "::notice::下载 $(basename "$PKG"): https://github.com/${{ github.repository }}/releases/tag/$TAG"
