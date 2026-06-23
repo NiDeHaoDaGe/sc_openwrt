@@ -646,9 +646,18 @@ OUT=$(ls -t "$REPO_ROOT/release/sc-station-${NAME}"*".${PKG_EXT}" 2>/dev/null | 
 
 if [ -n "$OUT" ] && [ -f "$OUT" ]; then
     echo "[done] $OUT ($(stat -c '%s' "$OUT") bytes)"
-    [ "$IS_APK" = "1" ] && echo "[done] apk 装机: 上传到路由器后 \`apk add --allow-untrusted /tmp/$(basename "$OUT")\`"
+    if [ "$IS_APK" = "1" ]; then
+        echo "[done] apk 装机: 上传到路由器后 \`apk add --allow-untrusted /tmp/$(basename "$OUT")\`"
+    fi
 else
     echo "ERROR: 找不到 .${PKG_EXT} 输出" >&2
     ls -la "$REPO_ROOT/release/" >&2
     exit 1
 fi
+
+# **显式 exit 0** —— 否则"脚本最后一条命令的退出码 = 整个脚本退出码"。之前最后一条是
+# `[ "$IS_APK" = "1" ] && echo ...`: opkg 包 (ipk, IS_APK=0) 时该 test 为假返回 1、
+# 又没 else 兜底 → 脚本 exit 1 → "Build (OpenWRT SDK)" step 失败 (而 .ipk 其实已经
+# 打出来了, 上面 [done] 都打印了)。apk (IS_APK=1) test 为真 echo 返 0 才没踩到 ——
+# 所以 apk 全过、ipk 全挂。这条保证成功路径一定 exit 0 (失败路径上面已 exit 1)。
+exit 0
