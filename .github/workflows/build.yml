@@ -1,13 +1,15 @@
 name: Build sc_openwrt (.ipk / .apk)
 
 # Per-(station, arch) 构建, matrix fanout — 每个 (station, arch) 一个独立 job,
-# 失败隔离。产物**发布到 GitHub Release** (tag build-<station>-<arch>), 不用
-# upload-artifact (artifact 占账号存储配额, 跟 Actions 分钟数是两码事, 高频构建
-# 几天堆满 → "Artifact storage quota has been hit")。
+# 失败隔离。产物作为 **artifact 上传到该 run 页面** (Actions → 这次 run → 底部
+# Artifacts 直接下 zip, 比去 Releases 翻方便)。命名 openwrt-<station>_<ver>-<rel>_<arch>
+# (友好名, 一看就知道站点/版本/架构)。
 #   x86_64 / aarch64_generic = OpenWrt 23.05, opkg **.ipk**
 #   aarch64_cortex-a53       = ImmortalWRT snapshot rockchip/armv8, apk **.apk**
-# build-station.sh 按 arch 自动决定 .ipk/.apk (PKG_EXT), release glob sc-station-*
-# 两种都匹配。Actions 页 "Run workflow" 选 station + arch, 编完去 Releases 下载。
+# build-station.sh 按 arch 决定 .ipk/.apk (PKG_EXT) + 重命名 + 把 artifact 名写进
+# $GITHUB_OUTPUT。Actions 页 "Run workflow" 选 station + arch, 编完在该 run 页底部下 zip。
+# **artifact 保留 3 天自动过期** —— 它占账号存储配额 (跟 Actions 分钟数是两码事),
+# 之前 retention 30 + 高频构建堆到 2.2GB 撞过配额; 要旧版本重新点构建即可 (CI 免费)。
 #
 # Linux runner 免费 — 仍 manual only (workflow_dispatch), 出包时才点。
 
@@ -44,7 +46,7 @@ on:
           - aarch64_cortex-a53
 
 permissions:
-  contents: write
+  contents: read    # 只读 —— 产物走 upload-artifact (run 页下载), 不发 Release 不需 write
 
 jobs:
   # enumerate 在 ubuntu runner 上把 inputs 转成 matrix.include 笛卡尔积,
@@ -114,33 +116,21 @@ jobs:
             python3-setuptools python3-pyelftools rsync unzip wget zstd swig time
 
       - name: Build (OpenWRT SDK)
+        id: build
         # 单 (station, arch), 失败让 step exit 非零 → job fail.
-        # matrix fail-fast: false 保证其他 job 继续。
+        # matrix fail-fast: false 保证其他 job 继续。build-station.sh 重命名产物 +
+        # 把 artifact 名 (openwrt-<station>_<ver>-<rel>_<arch>) 写进 $GITHUB_OUTPUT。
         run: bash tools/build-station.sh "${{ matrix.station }}" "${{ matrix.arch }}"
 
-      # **发布到 GitHub Release, 不用 upload-artifact** —— artifact 占账号存储配额
-      # (公共库 Actions 分钟免费, 但存储配额是另一个), 高频构建几天堆满 →
-      # "Artifact storage quota has been hit", 且配额每 6-12h 才重算 (删了不立即生效)。
-      # Release 资产不占该配额, 还给每个 station/arch 一个稳定下载链接 (可直接发客户)。
-      # tag = build-<station>-<arch>, 每次重 build 删旧资产再传新的。build-station.sh
-      # 按 arch 出 .ipk 或 .apk, sc-station-<station>* 两种后缀都匹配。
-      - name: Publish package to Release
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -e
-          PKG=$(ls release/sc-station-${{ matrix.station }}* | head -1)
-          [ -n "$PKG" ] || { echo "::error::no package built in release/"; exit 1; }
-          echo "package: $PKG ($(du -h "$PKG" | cut -f1))"
-          TAG="build-${{ matrix.station }}-${{ matrix.arch }}"
-          if ! gh release view "$TAG" >/dev/null 2>&1; then
-            gh release create "$TAG" \
-              --title "sc-station ${{ matrix.station }} / ${{ matrix.arch }}" \
-              --notes "Latest CI build for ${{ matrix.station }} (${{ matrix.arch }}). Re-run the workflow to refresh this asset."
-          fi
-          # 删该 tag 旧资产 (版本号变文件名会变, 不删越堆越多), 只留最新一个。
-          for a in $(gh release view "$TAG" --json assets --jq '.assets[].name' 2>/dev/null || true); do
-            gh release delete-asset "$TAG" "$a" -y 2>/dev/null || true
-          done
-          gh release upload "$TAG" "$PKG" --clobber
-          echo "::notice::下载 $(basename "$PKG"): https://github.com/${{ github.repository }}/releases/tag/$TAG"
+      # 产物作为 artifact 上传到**该 run 页面** —— 用户直接下 zip (比去 Releases 翻方便)。
+      # name = build-station.sh 输出的友好名 openwrt-<station>_<ver>-<rel>_<arch>,
+      # 下载即 <name>.zip, 里面是同名的 .ipk/.apk。
+      - name: Upload package (run-page zip)
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.build.outputs.artifact_name }}
+          path: release/openwrt-*
+          if-no-files-found: error
+          # 短保留期: artifact 占账号存储配额, 之前 retention 30 + 高频构建堆到 2.2GB
+          # 撞配额。3 天自动过期, 下完就清不堆积; 要旧版本重新点构建 (CI 免费)。
+          retention-days: 3

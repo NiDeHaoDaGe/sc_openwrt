@@ -638,26 +638,38 @@ cp $PKG_FILES "$REPO_ROOT/release/"
 ls -la "$REPO_ROOT/release/"
 cd "$REPO_ROOT"
 
-# ---- Output ---------------------------------------------------------------
-# opkg: sc-station-<station>_<version>-<release>_<arch>.ipk (或 _all.ipk)
-# apk : sc-station-<station>-<version>-r<release>.apk (分隔符 '-')
-# 都用 sc-station-<station>* 前缀匹配 (station slug 唯一区分)。
-OUT=$(ls -t "$REPO_ROOT/release/sc-station-${NAME}"*".${PKG_EXT}" 2>/dev/null | head -1)
+# ---- Output + 友好命名 ----------------------------------------------------
+# build 出来的原始名是 sc-station-<station>_<ver>-<rel>_all.ipk (opkg, PKGARCH:=all
+# → `_all` 看不出 CPU) 或 sc-station-<station>-<ver>-r<rel>.apk (apk)。**重命名成
+# openwrt-<station>_<ver>-<rel>_<archlabel>.<ext>** (用户要的「系统名_站点_版本_架构」),
+# 一看就知道是哪个 arch 的包; CI 拿这个当 artifact (zip) 名直接下载。
+SRC=$(ls -t "$REPO_ROOT/release/sc-station-${NAME}"*".${PKG_EXT}" 2>/dev/null | head -1)
 
-if [ -n "$OUT" ] && [ -f "$OUT" ]; then
+# arch → 友好 label。aarch64_generic 简写成 aarch64 (用户示例就是它); x86_64 /
+# aarch64_cortex-a53 用原名 —— 两个 aarch64 靠它 + 扩展名 (.ipk=opkg / .apk=apk) 区分。
+case "$ARCH" in
+    aarch64_generic) ARCH_LABEL=aarch64 ;;
+    *)               ARCH_LABEL="$ARCH" ;;
+esac
+ARTIFACT="openwrt-${NAME}_${VERSION}-${RELEASE}_${ARCH_LABEL}"
+OUT="$REPO_ROOT/release/${ARTIFACT}.${PKG_EXT}"
+
+if [ -n "$SRC" ] && [ -f "$SRC" ]; then
+    mv -f "$SRC" "$OUT"
     echo "[done] $OUT ($(stat -c '%s' "$OUT") bytes)"
     if [ "$IS_APK" = "1" ]; then
         echo "[done] apk 装机: 上传到路由器后 \`apk add --allow-untrusted /tmp/$(basename "$OUT")\`"
     fi
+    # CI: 把 artifact (zip) 名交给 workflow (upload-artifact 的 name)。本地无此变量跳过。
+    [ -n "$GITHUB_OUTPUT" ] && echo "artifact_name=${ARTIFACT}" >> "$GITHUB_OUTPUT"
 else
-    echo "ERROR: 找不到 .${PKG_EXT} 输出" >&2
+    echo "ERROR: 找不到 .${PKG_EXT} 输出 (build 失败?)" >&2
     ls -la "$REPO_ROOT/release/" >&2
     exit 1
 fi
 
-# **显式 exit 0** —— 否则"脚本最后一条命令的退出码 = 整个脚本退出码"。之前最后一条是
-# `[ "$IS_APK" = "1" ] && echo ...`: opkg 包 (ipk, IS_APK=0) 时该 test 为假返回 1、
-# 又没 else 兜底 → 脚本 exit 1 → "Build (OpenWRT SDK)" step 失败 (而 .ipk 其实已经
-# 打出来了, 上面 [done] 都打印了)。apk (IS_APK=1) test 为真 echo 返 0 才没踩到 ——
-# 所以 apk 全过、ipk 全挂。这条保证成功路径一定 exit 0 (失败路径上面已 exit 1)。
+# **显式 exit 0** —— 否则"脚本最后一条命令的退出码 = 整个脚本退出码"。成功分支最后
+# 一条是 `[ -n "$GITHUB_OUTPUT" ] && echo ...` (本地无 GITHUB_OUTPUT 时返回 1); 早先
+# 还踩过 `[ "$IS_APK" = "1" ] && echo` 一模一样的坑 (opkg 时返 1 → step 失败、而包
+# 其实已打好)。这条保证成功路径一定 exit 0 (失败路径上面已 exit 1)。
 exit 0
