@@ -326,7 +326,7 @@ sc_api_fetch_yaml() {
     # 中间件 decryptQuery 解不开就当明文容忍 (我们这条 query 故意不加密)。
     local ysalt=""
     [ "$SC_API_ENCRYPT" = "1" ] && ysalt=$(_sc_api_salt)
-    curl -sS --max-time 25 -A "clash.meta" ${ysalt:+-H x-salt:$ysalt} -o "$out_file" \
+    curl -sS --max-time 40 -A "clash.meta" ${ysalt:+-H x-salt:$ysalt} -o "$out_file" \
         "${SC_API_PANEL}/api/v1/client/subscribe?token=${sub_token}&flag=meta" 2>/dev/null
 
     # 有效 mihomo YAML 判据: 有 proxies: (内联节点) 或 proxy-providers: (订阅
@@ -354,10 +354,12 @@ sc_api_fetch_to_file() {
     local auth_token="$1"
     local out_file="$2"
     local sub_token i=0
-    # **重试 3 次 (间隔 2s)** —— panel 新登录后订阅可能有几秒生成延迟, 第一次
-    # getSubscribe / client/subscribe 偶发拿到空/未就绪 → 节点 "未获取", 退出
-    # 重新登录又好 (真机间歇复现)。重试缓解, 成功立即返回 (不会白等)。
-    while [ $i -lt 3 ]; do
+    # **重试 6 次 (间隔 2s)** —— kmlab 客户真机实测: getSubscribe 稳, 但
+    # **client/subscribe (经 km.k 加密中间件拉节点 YAML) 间歇性返回空**, 重试一两次
+    # 就拿到 (24KB 真节点 YAML)。客户卡"正在获取节点"正是连续撞空 + 旧版只重试 3 次
+    # 不够 → subscribe.yaml 一直没写成。6 次把"连续全空"概率压到很低; 成功立即返回
+    # (不白等), 空响应是快速返回 (非超时), 6 次最坏也就 ~20s, LuCI 刷新扛得住。
+    while [ $i -lt 6 ]; do
         if sub_token=$(sc_api_get_subscribe "$auth_token") && \
            [ -n "$sub_token" ] && \
            sc_api_fetch_yaml "$sub_token" "$out_file"; then
@@ -365,7 +367,7 @@ sc_api_fetch_to_file() {
             return 0
         fi
         i=$((i + 1))
-        [ $i -lt 3 ] && sleep 2
+        [ $i -lt 6 ] && sleep 2
     done
     return 1
 }

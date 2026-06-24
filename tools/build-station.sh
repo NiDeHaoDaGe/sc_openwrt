@@ -302,7 +302,15 @@ VERSION="${VERSION:-5.1.2}"
 #       碰运气才看到节点 (用户报"显示已获取但刷新没节点, 多次刷新才出现")。改: 初次
 #       scLoadNodes(15) 带 15×2s=30s 轮询 (重试逻辑早有, 刷新按钮 scRefreshSub 就用
 #       15, 只是初次加载漏了带)。ready 立即显示, 不用手动刷。
-RELEASE="${RELEASE:-10}"
+#   5.1.2-11 = **client/subscribe 间歇空 → 拉节点重试 3→6 次 + 超时 25→40s**: kmlab
+#       客户真机诊断 (sh 复现, 绕开 zsh): getSubscribe 稳、节点 YAML 也能拉到 (24KB
+#       真节点), 但 client/subscribe (经 km.k 加密中间件) **间歇性返回空** —— 第一次空、
+#       重试即成功。客户卡"正在获取节点"= 连续撞空 + 旧版 fetch_to_file 只重试 3 次不够
+#       → subscribe.yaml 一直没写成 → 服务起不来。改 6 次 (空响应是快速返回非超时, 最坏
+#       ~20s, LuCI 刷新扛得住) + fetch_yaml curl --max-time 25→40 (兜底慢生成)。
+#       临时解法 (不重装): 手动 `sh -c '. sc-api.sh; ...fetch_to_file ... /tmp/t.yaml'`
+#       拉到后 cp 到 /etc/sc-station/subscribe.yaml 再 restart。
+RELEASE="${RELEASE:-11}"
 
 # mihomo binary 命名: GitHub MetaCubeX/mihomo release 用 arch tag.
 # build-linux.yml (sc_linux) v1.19.24 实测过, 我们用同款.
