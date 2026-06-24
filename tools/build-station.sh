@@ -58,7 +58,7 @@ PANEL_ENDPOINTS_CSV="$(jq -er '.panelEndpoints | join(",")' "$JSON" 2>/dev/null 
 ENCRYPT_REQUESTS="$(jq -er '.encryptRequests // false' "$JSON" 2>/dev/null || echo false)"
 SEC_PASSWORD="$(jq -er '.secPassword // ""' "$JSON" 2>/dev/null || echo '')"
 # phase 1 — global version. phase 3 改读 root VERSION file 或 git tag.
-VERSION="${VERSION:-5.1.2}"
+VERSION="${VERSION:-5.1.3}"
 # RELEASE 每次改完重 build 都 +1, 不然 opkg 看同版本号 (VERSION 还是 5.0.0)
 # 会拒绝覆盖 ("已是最新"), 用户得 --force-reinstall。bump 后 opkg / LuCI 软件页
 # 正常识别升级。
@@ -310,7 +310,14 @@ VERSION="${VERSION:-5.1.2}"
 #       ~20s, LuCI 刷新扛得住) + fetch_yaml curl --max-time 25→40 (兜底慢生成)。
 #       临时解法 (不重装): 手动 `sh -c '. sc-api.sh; ...fetch_to_file ... /tmp/t.yaml'`
 #       拉到后 cp 到 /etc/sc-station/subscribe.yaml 再 restart。
-RELEASE="${RELEASE:-11}"
+#
+#   ===== 5.1.3 (VERSION 5.1.2→5.1.3, RELEASE 重置 1) =====
+#   5.1.3-1 = **登录错误信息解码 \uXXXX → 中文** + 新增 66jsq 站点。Xboard/PHP
+#       json_encode 默认把中文 message 转义成 \uXXXX, login.lua 之前原样拼进 m.message
+#       → 登录页显示 "登录失败: " + 一串反斜杠转义码而非 "用户名或密码错误"。login.lua
+#       加 decode_unicode (gsub \uXXXX → UTF-8, 仅 BMP) 解码后再显示。66jsq =
+#       kmlab rebrand (身份改 66JSQ, OSS/端点/秘钥/加密全用 kmlab)。
+RELEASE="${RELEASE:-1}"
 
 # mihomo binary 命名: GitHub MetaCubeX/mihomo release 用 arch tag.
 # build-linux.yml (sc_linux) v1.19.24 实测过, 我们用同款.

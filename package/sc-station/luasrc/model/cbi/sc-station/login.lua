@@ -109,7 +109,24 @@ function m.handle(self, state, data)
     local handle = io.popen(cmd_login)
     local result = handle:read("*a") or ""
     local ok = handle:close()
-    result = result:gsub("%s+$", "")
+    -- 解码 \uXXXX → UTF-8 中文 —— Xboard/PHP json_encode 默认把非 ASCII (中文) 转义
+    -- 成 "反斜杠 u + 四位十六进制" 形式, 不解码登录页会显示一串转义码而不是中文错误
+    -- (本该是 "用户名或密码错误" 之类)。只处理 BMP (中文/符号够用, 不含 emoji)。
+    local function decode_unicode(s)
+        return (s:gsub("\\u(%x%x%x%x)", function(h)
+            local cp = tonumber(h, 16)
+            if cp < 0x80 then
+                return string.char(cp)
+            elseif cp < 0x800 then
+                return string.char(0xC0 + math.floor(cp / 0x40), 0x80 + cp % 0x40)
+            else
+                return string.char(0xE0 + math.floor(cp / 0x1000),
+                                   0x80 + math.floor(cp / 0x40) % 0x40,
+                                   0x80 + cp % 0x40)
+            end
+        end))
+    end
+    result = decode_unicode(result:gsub("%s+$", ""))
 
     -- login 成功 → "token\npanel"; 失败时 sc_api_login 的 "sc-api:..." stderr
     -- 会因 && 链断让 printf 不执行, result 只含错误行。
