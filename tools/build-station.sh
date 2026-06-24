@@ -337,7 +337,10 @@ VERSION="${VERSION:-5.1.3}"
 #       refresh/start/stop 也中 (客户首屏"正在获取节点…"一直转 = refresh 的 POST 卡死,
 #       根本没跑到 sc-api; 之前误以为是 client/subscribe 慢)。这三个不读参数 (读 UCI),
 #       GET 直接能用。至此 LuCI UI 所有 action 全是 call()/GET, ucode LuCI 上不再卡。
-RELEASE="${RELEASE:-4}"
+#   5.1.3-5 = **登录后概览页标题显示版本号** (如 "Kmlab — 概览  v5.1.3-5"): 客户报
+#       问题时一眼知道装的哪版。build-station.sh 把版本写进 station.env (SC_VERSION),
+#       postinst uci set 进 UCI, overview.lua 读 UCI 拼进标题; 升级也刷新 (非 conffile)。
+RELEASE="${RELEASE:-5}"
 
 # mihomo binary 命名: GitHub MetaCubeX/mihomo release 用 arch tag.
 # build-linux.yml (sc_linux) v1.19.24 实测过, 我们用同款.
@@ -519,6 +522,7 @@ SC_API_ENDPOINTS='${API_ENDPOINTS}'
 SC_PANEL_ENDPOINTS='${PANEL_ENDPOINTS_CSV}'
 SC_SEC_PASSWORD='${SEC_PASSWORD}'
 SC_ENCRYPT_REQUESTS='${ENCRYPT_FLAG}'
+SC_VERSION='${VERSION}-${RELEASE}'
 EOF
 
 # 复制 mihomo binary 到 package files/ (Makefile Build/Compile 验证 +

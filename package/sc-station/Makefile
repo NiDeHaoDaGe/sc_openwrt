@@ -180,6 +180,7 @@ define Package/$(PKG_NAME)/postinst
 			uci -q set sc-station.config.panel_endpoints="$$SC_PANEL_ENDPOINTS"
 			uci -q set sc-station.config.sec_password="$$SC_SEC_PASSWORD"
 			uci -q set sc-station.config.encrypt_requests="$$SC_ENCRYPT_REQUESTS"
+			uci -q set sc-station.config.version="$$SC_VERSION"
 			uci -q commit sc-station
 		fi
 	fi

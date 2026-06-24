@@ -16,8 +16,11 @@ local m, s, o
 -- 标题用 station 的 brand (build-station.sh 写进 UCI) —— **不要硬编码**
 -- "SCloud VPN", 否则 CucuCloud 等站点显示错牌子。
 local brand = uci:get("sc-station", "config", "brand") or "SCloud VPN"
+-- 版本号 (build-station.sh 烧进 station.env → postinst 写进 UCI), 显示在标题, 方便
+-- 客户报问题时知道装的是哪一版。
+local version = uci:get("sc-station", "config", "version") or ""
 
-m = Map("sc-station", brand .. " — 概览",
+m = Map("sc-station", brand .. " — 概览" .. (version ~= "" and ("  v" .. version) or ""),
     "管理 mihomo 代理服务、节点、运行状态.")
 
 s = m:section(NamedSection, "config", "sc-station", "")
