@@ -211,9 +211,9 @@ function scSelectNode() {
     if (!SC_GROUP || !node) return;
     var msg = document.getElementById('sc_node_msg');
     msg.textContent = '切换中…';
-    fetch('%s', {method:'POST',
-        headers:{'Content-Type':'application/x-www-form-urlencoded'},
-        body:'token='+encodeURIComponent(L.env.token)+'&group='+encodeURIComponent(SC_GROUP)+'&node='+encodeURIComponent(node)})
+    // **GET 不用 POST** —— 这个 ucode LuCI 下 post() 读 body 会卡死 (见 controller
+    // 注释)。参数走 URL query, 后端 formvalue 读 query 不碰 body, 不需 CSRF token。
+    fetch('%s' + '?group=' + encodeURIComponent(SC_GROUP) + '&node=' + encodeURIComponent(node))
         .then(r=>r.json()).then(function(j){
             if (j.ok) { msg.textContent = '✅ 已切到 '+node; scLoadNodes(); }  // 重新拉确认 now 真变了 (不再静默回弹)
             else { msg.textContent = '切换失败 ('+(j.code||'?')+')'; }
@@ -224,9 +224,8 @@ function scTestDelay() {
     if (!SC_GROUP) return;
     var msg = document.getElementById('sc_node_msg');
     msg.textContent = '测速中… (约 15 秒)';
-    fetch('%s', {method:'POST',
-        headers:{'Content-Type':'application/x-www-form-urlencoded'},
-        body:'token='+encodeURIComponent(L.env.token)+'&group='+encodeURIComponent(SC_GROUP)})
+    // GET 不用 POST (同切换, 避 ucode LuCI 的 POST body 卡死)。
+    fetch('%s' + '?group=' + encodeURIComponent(SC_GROUP))
         .then(r=>r.json()).then(function(j){
             SC_DELAY = j || {};
             // 持久化本次延迟 (按组), 刷新页面后 scLoadNodes 会读回来继续显示。

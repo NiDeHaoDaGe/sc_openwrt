@@ -324,7 +324,15 @@ VERSION="${VERSION:-5.1.3}"
 #       (存原值 → 禁 dhcp.lan.ra/dhcpv6/ndp + 删 ip6assign/ula_prefix → odhcpd/network
 #       reload), 真停 (enabled=0)/卸载时 sc_ipv6_restore 还原 (restart/reload enabled=1
 #       不抖)。UCI disable_ipv6 默认 1, 将来 IPv6 节点设 0 关。
-RELEASE="${RELEASE:-2}"
+#   5.1.3-3 = **节点切换/测延迟卡"切换中…"修复 (ucode LuCI 读 POST body 卡死)**:
+#       kmlab/66jsq 客户真机 (LuCI Master git-23.125 ucode 版): 节点能加载但切换/测速
+#       一直卡。直测 mihomo PUT /proxies 204 秒回、/group/delay 3s 出结果 → mihomo 没事。
+#       真因: 这个 ucode LuCI 下 Lua action 走 post() 一旦读 luci.http.formvalue (解析
+#       POST body) 就整个挂住无响应; 不读 body 的 POST (refresh/start/stop 读 UCI) 不受
+#       影响。修: controller select_node/group_delay post()→call() + overview JS 改 GET
+#       走 URL query (formvalue 读 query 不碰 body)。附带: select_node 的 PUT body 改
+#       -d @临时文件 (节点名含单引号不再卡 io.popen 的 shell)。
+RELEASE="${RELEASE:-3}"
 
 # mihomo binary 命名: GitHub MetaCubeX/mihomo release 用 arch tag.
 # build-linux.yml (sc_linux) v1.19.24 实测过, 我们用同款.

@@ -57,16 +57,18 @@ function index()
     entry({"admin", "services", "sc-station", "stop"},
         post("action_stop"), nil).leaf = true
 
-    -- 节点列表 (GET, 代理 mihomo /proxies 给 overview JS) + 切换节点 (POST,
-    -- PUT mihomo /proxies/<group>) —— mihomo controller 只 listen 127.0.0.1,
-    -- 浏览器直连不到, 经 LuCI 中转。
+    -- 节点列表 / 切换 / 测延迟 —— **全用 call() (GET), 不用 post()**。
+    -- ⚠️ 这个 ucode 版 LuCI Master 下, post() action 一旦读 luci.http.formvalue
+    -- (解析 POST body) 就**整个挂住没响应** (真机实测: 切换/测延迟卡"切换中…",
+    -- 而 mihomo PUT /proxies 直测 204 秒回 → 坐实是 LuCI 解析 POST body 卡死)。
+    -- 不读 body 的 POST (refresh/start/stop 读 UCI) 不受影响。改 GET 走 URL query,
+    -- formvalue 读 query 不碰 body → 不挂; 跟 status/proxies/logout 同款 call()。
     entry({"admin", "services", "sc-station", "proxies"},
         call("action_proxies"), nil).leaf = true
     entry({"admin", "services", "sc-station", "select_node"},
-        post("action_select_node"), nil).leaf = true
-    -- 测整组节点延迟 (POST, 代理 mihomo /group/<group>/delay)。
+        call("action_select_node"), nil).leaf = true
     entry({"admin", "services", "sc-station", "group_delay"},
-        post("action_group_delay"), nil).leaf = true
+        call("action_group_delay"), nil).leaf = true
 end
 
 -- 顶层动态 dispatch — 每次请求读 auth_token 再 redirect, 绕开 indexcache
@@ -244,10 +246,15 @@ function action_select_node()
     end
     -- 拿 mihomo 真实 HTTP 码 (成功 204, 节点不在组里/组是 url-test 不可手选 → 4xx)。
     -- 之前 os.execute 丢结果, PUT 失败也当成功存 UCI → "切了没反应"查不出。
+    -- body 写临时文件 + curl -d @file —— 不把 node 名塞进 shell 单引号 (节点名可能
+    -- 含单引号/特殊字符, 直接拼会让 io.popen 的 shell 卡在未闭合引号上)。
+    local bodyf = "/tmp/sc_select_body.json"
+    local bf = io.open(bodyf, "w")
+    if bf then bf:write('{"name":"' .. jesc(node) .. '"}'); bf:close() end
     local cmd = string.format(
         "curl -s -o /dev/null -w '%%{http_code}' -X PUT --max-time 3 " ..
-        "'http://127.0.0.1:%s/proxies/%s' -d '{\"name\":\"%s\"}' 2>/dev/null",
-        cport, urlesc(group), jesc(node))
+        "'http://127.0.0.1:%s/proxies/%s' -d @%s 2>/dev/null",
+        cport, urlesc(group), bodyf)
     local handle = io.popen(cmd)
     local code = (handle:read("*a") or ""):gsub("%s+$", "")
     handle:close()
