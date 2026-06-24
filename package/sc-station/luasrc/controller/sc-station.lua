@@ -47,15 +47,16 @@ function index()
     -- nil → "attempt to concatenate local 'method' (a nil value)" → 500, 动作根本
     -- 没执行 (真机实测: start/stop/refresh/select/delay 全 500, 而字符串名的
     -- status/proxies 正常)。下面全部用字符串名, 跟上面 call("action_status") 对齐。
-    -- 刷新订阅 action — POST, 调 sc-api.sh getSubscribe + 写 UCI.
+    -- 刷新订阅 / 启 / 停 —— **也全用 call() (GET)**。原因同 select_node/group_delay:
+    -- 这个 ucode LuCI 下 post() 的 CSRF 校验会读 POST body (formvalue token) → 卡死无
+    -- 响应 (客户首屏"正在获取节点…"一直转就是 refresh 的 POST 卡这, 根本没跑到 sc-api)。
+    -- 这三个 action 本身不读参数 (读 UCI), GET 直接能用。
     entry({"admin", "services", "sc-station", "refresh_subscribe"},
-        post("action_refresh_subscribe"), nil).leaf = true
-
-    -- 启 / 停 mihomo — POST, 走 /etc/init.d/sc-station.
+        call("action_refresh_subscribe"), nil).leaf = true
     entry({"admin", "services", "sc-station", "start"},
-        post("action_start"), nil).leaf = true
+        call("action_start"), nil).leaf = true
     entry({"admin", "services", "sc-station", "stop"},
-        post("action_stop"), nil).leaf = true
+        call("action_stop"), nil).leaf = true
 
     -- 节点列表 / 切换 / 测延迟 —— **全用 call() (GET), 不用 post()**。
     -- ⚠️ 这个 ucode 版 LuCI Master 下, post() action 一旦读 luci.http.formvalue

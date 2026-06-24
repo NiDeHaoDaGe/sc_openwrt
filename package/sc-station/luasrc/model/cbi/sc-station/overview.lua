@@ -104,9 +104,9 @@ function scSubStatus() {
 function scRefreshSub() {
     SC_SUB_FETCHING = true;
     document.getElementById('sc_sub').textContent = '⏳ 正在获取节点…';
-    fetch('%s', {method:'POST',
-        headers:{'Content-Type':'application/x-www-form-urlencoded'},
-        body:'token='+encodeURIComponent(L.env.token)})
+    // GET 不用 POST —— 这个 ucode LuCI 下 post() 读 body (含 CSRF token 校验) 会卡死,
+    // 首屏"正在获取节点…"一直转就是它; GET 无 body, action 读 UCI 不读参数。
+    fetch('%s')
         .then(function(r){ return r.json().catch(function(){ return {}; }); })
         .then(function(j){
             SC_SUB_FETCHING = false;
@@ -254,10 +254,9 @@ o.cfgvalue = function(self, section)
     local stop_url = luci.dispatcher.build_url(
         "admin", "services", "sc-station", "stop")
 
-    -- 内联 JS 拉 status + 渲染. status 是 GET (call) 不需要 token; start/stop
-    -- 是 POST (post()) 需要 CSRF token —— 用前端 **L.env.token** (新旧 LuCI
-    -- 都有), **不要** luci.dispatcher.context.urltoken.stok (新版 ucode LuCI 下
-    -- 是 nil, 索引即崩页)。POST 带 token form 字段, 不用 X-CSRF-Token header。
+    -- 内联 JS 拉 status + 渲染. status / start / stop **全是 GET (call)** —— 这个
+    -- ucode LuCI 下 post() 读 body 会卡死 (见 controller 注释), 全改 GET 不带 body,
+    -- 也就不需要 CSRF token 了 (action 读 UCI 不读参数)。
     return string.format([[
 <span id="sc_status">加载中…</span>
 <button type="button" onclick="scAction('%s')">启动</button>
@@ -270,9 +269,8 @@ function scStatus() {
     }).catch(()=>{document.getElementById('sc_status').textContent='⚠️ 未知';});
 }
 function scAction(url) {
-    fetch(url, {method:'POST',
-        headers:{'Content-Type':'application/x-www-form-urlencoded'},
-        body:'token='+encodeURIComponent(L.env.token)})
+    // GET (同上, 避 ucode LuCI POST body 卡死); start/stop action 读 UCI 不读参数。
+    fetch(url)
         .then(()=>setTimeout(scStatus, 1500));
 }
 scStatus(); setInterval(scStatus, 5000);

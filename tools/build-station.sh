@@ -332,7 +332,12 @@ VERSION="${VERSION:-5.1.3}"
 #       影响。修: controller select_node/group_delay post()→call() + overview JS 改 GET
 #       走 URL query (formvalue 读 query 不碰 body)。附带: select_node 的 PUT body 改
 #       -d @临时文件 (节点名含单引号不再卡 io.popen 的 shell)。
-RELEASE="${RELEASE:-3}"
+#   5.1.3-4 = **refresh/start/stop 也 post()→call() (GET)**: 跟 5.1.3-3 同根因 ——
+#       这个 ucode LuCI 下 post() 的 CSRF 校验读 POST body 就卡死, 不止 select/delay,
+#       refresh/start/stop 也中 (客户首屏"正在获取节点…"一直转 = refresh 的 POST 卡死,
+#       根本没跑到 sc-api; 之前误以为是 client/subscribe 慢)。这三个不读参数 (读 UCI),
+#       GET 直接能用。至此 LuCI UI 所有 action 全是 call()/GET, ucode LuCI 上不再卡。
+RELEASE="${RELEASE:-4}"
 
 # mihomo binary 命名: GitHub MetaCubeX/mihomo release 用 arch tag.
 # build-linux.yml (sc_linux) v1.19.24 实测过, 我们用同款.
