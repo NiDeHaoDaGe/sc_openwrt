@@ -193,6 +193,9 @@ endef
 define Package/$(PKG_NAME)/prerm
 #!/bin/sh
 [ -n "$${IPKG_INSTROOT}" ] || {
+	# 先 enabled=0 → stop_service 走"真停"分支恢复之前为代理禁掉的 LAN IPv6
+	# (否则卸载后 IPv6 一直关着)。
+	uci -q set sc-station.config.enabled='0'; uci -q commit sc-station
 	/etc/init.d/sc-station stop 2>/dev/null
 	/etc/init.d/sc-station disable
 }

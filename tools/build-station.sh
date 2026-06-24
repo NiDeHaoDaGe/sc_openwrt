@@ -317,7 +317,14 @@ VERSION="${VERSION:-5.1.3}"
 #       → 登录页显示 "登录失败: " + 一串反斜杠转义码而非 "用户名或密码错误"。login.lua
 #       加 decode_unicode (gsub \uXXXX → UTF-8, 仅 BMP) 解码后再显示。66jsq =
 #       kmlab rebrand (身份改 66JSQ, OSS/端点/秘钥/加密全用 kmlab)。
-RELEASE="${RELEASE:-1}"
+#   5.1.3-2 = **开代理时自动禁用 LAN IPv6 (节点 IPv4-only)**: kmlab 客户真机实测
+#       "服务正常有节点但外网不通" 真因 = LAN 设备走 IPv6, 其 IPv6 DNS 绕过 IPv4-only
+#       的 DNS 劫持 (iptables/nft v4/v6 两套) 拿 GFW 污染结果 + IPv6 流量节点不支持出不
+#       去。手动关 LAN IPv6 立刻好。改: init service_started 数据平面装好后 sc_ipv6_disable
+#       (存原值 → 禁 dhcp.lan.ra/dhcpv6/ndp + 删 ip6assign/ula_prefix → odhcpd/network
+#       reload), 真停 (enabled=0)/卸载时 sc_ipv6_restore 还原 (restart/reload enabled=1
+#       不抖)。UCI disable_ipv6 默认 1, 将来 IPv6 节点设 0 关。
+RELEASE="${RELEASE:-2}"
 
 # mihomo binary 命名: GitHub MetaCubeX/mihomo release 用 arch tag.
 # build-linux.yml (sc_linux) v1.19.24 实测过, 我们用同款.
