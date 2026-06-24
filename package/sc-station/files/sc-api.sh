@@ -384,3 +384,15 @@ sc_api_user_info() {
 
     _sc_api_curl GET /api/v1/user/info "" "$token"
 }
+
+# 拉中间件「显示配置」(延迟打折) —— 跟桌面/手机端 display_config.dart 完全一致:
+# GET /api/v1/scloud/display (中间件自己读 .env 的 LATENCY_DISCOUNT / LATENCY_FLOOR_MS
+# 返回, **不转 Xboard**)。响应 { "data": { "latency_discount": 0.7, "latency_floor_ms": 50 } }。
+# 客户端按 max(round(real*discount), floor) 显示延迟 (打折让节点显得更快, 运营方
+# 在中间件统一配)。需 auth token; 加密站点 _sc_api_curl 自动带 x-salt。
+# stdout: 完整 JSON; 失败 stderr + 非 0。
+sc_api_display_config() {
+    local token="$1"
+    [ -n "$token" ] || { echo "sc-api: display_config needs token" >&2; return 2; }
+    _sc_api_curl GET /api/v1/scloud/display "" "$token"
+}

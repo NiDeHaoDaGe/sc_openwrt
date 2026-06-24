@@ -340,7 +340,13 @@ VERSION="${VERSION:-5.1.3}"
 #   5.1.3-5 = **登录后概览页标题显示版本号** (如 "Kmlab — 概览  v5.1.3-5"): 客户报
 #       问题时一眼知道装的哪版。build-station.sh 把版本写进 station.env (SC_VERSION),
 #       postinst uci set 进 UCI, overview.lua 读 UCI 拼进标题; 升级也刷新 (非 conffile)。
-RELEASE="${RELEASE:-5}"
+#   5.1.3-6 = **网站访问检查 (页面下方) + 延迟打折**: 概览页加「网站访问检查」区, 点
+#       按钮经 mixed-port 代理测 GitHub/Google/百度/哔哩哔哩 可达性+延迟 (action_conncheck
+#       并行 curl)。**延迟打折**: 拉中间件 /api/v1/scloud/display 的 latency_discount +
+#       latency_floor_ms (跟桌面/手机端 display_config.dart 一致, 运营方在中间件 .env 配),
+#       按 max(round(real*discount), floor) 显示; 节点测速 + 网站检查的延迟都套用。新增
+#       sc_api_display_config + action_display/action_conncheck (call/GET) + JS scApplyDisc。
+RELEASE="${RELEASE:-6}"
 
 # mihomo binary 命名: GitHub MetaCubeX/mihomo release 用 arch tag.
 # build-linux.yml (sc_linux) v1.19.24 实测过, 我们用同款.

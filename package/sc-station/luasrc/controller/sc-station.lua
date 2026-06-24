@@ -70,6 +70,11 @@ function index()
         call("action_select_node"), nil).leaf = true
     entry({"admin", "services", "sc-station", "group_delay"},
         call("action_group_delay"), nil).leaf = true
+    -- 中间件显示配置 (延迟打折) + 网站访问检查 (经代理测几个站点可达性+延迟)。GET/call。
+    entry({"admin", "services", "sc-station", "display"},
+        call("action_display"), nil).leaf = true
+    entry({"admin", "services", "sc-station", "conncheck"},
+        call("action_conncheck"), nil).leaf = true
 end
 
 -- 顶层动态 dispatch — 每次请求读 auth_token 再 redirect, 绕开 indexcache
@@ -295,4 +300,65 @@ function action_group_delay()
     handle:close()
     luci.http.prepare_content("application/json")
     luci.http.write((body ~= "" and body) or "{}")
+end
+
+-- 拉中间件「显示配置」(延迟打折 latency_discount + 下限 latency_floor_ms) —— overview
+-- JS 用它把测速/网站检查的延迟按 max(round(real*discount), floor) 显示 (跟桌面/手机端
+-- display_config.dart 一致, 打折由运营方在中间件 .env 配)。复用登录存的 resolved_panel
+-- + auth_token; 加密站点带 x-salt。拿不到给默认 (1.0 / 0 = 不打折)。
+function action_display()
+    local uci = require("luci.model.uci").cursor()
+    local token = uci:get("sc-station", "config", "auth_token") or ""
+    local panel = uci:get("sc-station", "config", "resolved_panel") or ""
+    local disc, floor = 1.0, 0
+    if token ~= "" and panel ~= "" then
+        local encrypt = uci:get("sc-station", "config", "encrypt_requests") or "0"
+        local sec = uci:get("sc-station", "config", "sec_password") or ""
+        local pre = ""
+        if encrypt == "1" and sec ~= "" then
+            pre = "sc_api_enable_crypto '" .. sec:gsub("'", "'\\''") .. "' && "
+        end
+        local cmd = string.format(
+            "{ . /usr/lib/sc-station/sc-api.sh && %s" ..
+            "sc_api_set_panel '%s' && sc_api_display_config '%s' ; } 2>/dev/null",
+            pre, panel:gsub("'", "'\\''"), token:gsub("'", "'\\''"))
+        local h = io.popen(cmd)
+        local out = h:read("*a") or ""
+        h:close()
+        local d = out:match('"latency_discount"%s*:%s*([%d%.]+)')
+        local f = out:match('"latency_floor_ms"%s*:%s*(%d+)')
+        disc = tonumber(d) or 1.0
+        floor = tonumber(f) or 0
+    end
+    luci.http.prepare_content("application/json")
+    luci.http.write_json({ latency_discount = disc, latency_floor_ms = floor })
+end
+
+-- 网站访问检查 —— 经 mixed-port 代理测几个站点可达性 + 延迟 (raw ms, overview JS 再按
+-- 打折显示)。并行 curl 各写临时文件再汇总, 避免串行干等 (4 站 × 6s)。
+function action_conncheck()
+    local uci = require("luci.model.uci").cursor()
+    local mport = uci:get("sc-station", "config", "mixed_port") or "7890"
+    local cmd = "m=" .. mport .. [[
+
+rm -f /tmp/sc_cc_* 2>/dev/null
+for kv in "github|https://github.com/" "google|http://www.gstatic.com/generate_204" "baidu|https://www.baidu.com/" "bilibili|https://www.bilibili.com/"; do
+    k=${kv%%|*}; u=${kv#*|}
+    ( r=$(curl -x "127.0.0.1:$m" -s -o /dev/null --max-time 6 -w '%{http_code}:%{time_total}' "$u" 2>/dev/null); echo "$k $r" >"/tmp/sc_cc_$k" ) &
+done
+wait
+cat /tmp/sc_cc_* 2>/dev/null
+rm -f /tmp/sc_cc_* 2>/dev/null
+]]
+    local h = io.popen(cmd)
+    local out = h:read("*a") or ""
+    h:close()
+    local res = {}
+    for name, code, secs in out:gmatch("(%S+)%s+(%d+):([%d%.]+)") do
+        local c = tonumber(code) or 0
+        local ms = math.floor((tonumber(secs) or 0) * 1000 + 0.5)
+        res[name] = { ok = (c >= 200 and c < 400), ms = ms }
+    end
+    luci.http.prepare_content("application/json")
+    luci.http.write_json(res)
 end

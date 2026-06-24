@@ -141,6 +141,8 @@ o.cfgvalue = function(self, section)
         "admin", "services", "sc-station", "select_node")
     local delay_url = luci.dispatcher.build_url(
         "admin", "services", "sc-station", "group_delay")
+    local display_url = luci.dispatcher.build_url(
+        "admin", "services", "sc-station", "display")
     return string.format([[
 <select id="sc_node" style="min-width:300px"><option>加载中…</option></select>
 <button type="button" onclick="scSelectNode()">切换</button>
@@ -148,6 +150,17 @@ o.cfgvalue = function(self, section)
 <span id="sc_node_msg" style="margin-left:8px;color:#888"></span>
 <script>
 var SC_GROUP = '', SC_NODES = [], SC_DELAY = {};
+// 延迟打折 (中间件 LATENCY_DISCOUNT/FLOOR) —— 显示 max(round(real*discount), floor),
+// 跟桌面/手机端 display_config.dart 一致。进页面拉一次, 测速/网站检查延迟都按它显示。
+var SC_DISC = 1.0, SC_FLOOR = 0;
+function scApplyDisc(ms) {
+    if (ms <= 0) return 0;
+    var s = Math.round(ms * SC_DISC);
+    return s < SC_FLOOR ? SC_FLOOR : s;
+}
+fetch('%s').then(function(r){ return r.json(); }).then(function(d){
+    if (d) { SC_DISC = (+d.latency_discount) || 1.0; SC_FLOOR = (+d.latency_floor_ms) || 0; }
+}).catch(function(){});
 function scRenderOpts(now) {
     var sel = document.getElementById('sc_node');
     sel.innerHTML = '';
@@ -155,6 +168,7 @@ function scRenderOpts(now) {
         var op = document.createElement('option');
         op.value = n;
         var d = SC_DELAY[n];
+        if (d !== undefined && d > 0) d = scApplyDisc(d);  // 延迟打折显示
         op.textContent = n + (d !== undefined ? (d > 0 ? '  ('+d+'ms)' : '  (超时)') : '');
         if (n === now) op.selected = true;
         sel.appendChild(op);
@@ -243,7 +257,7 @@ function scTestDelay() {
 // (实测反馈)。给 15 次 × 2s = 30s 轮询窗口, ready 立即显示, 不用手动刷。
 scLoadNodes(15);
 </script>
-]], proxies_url, select_url, delay_url)
+]], display_url, proxies_url, select_url, delay_url)
 end
 o.rawhtml = true
 
@@ -279,6 +293,42 @@ function scAction(url) {
 scStatus(); setInterval(scStatus, 5000);
 </script>
 ]], start_url, stop_url, status_url)
+end
+o.rawhtml = true
+
+-- 网站访问检查 (页面下方) —— 点按钮经代理测 GitHub/Google/百度/哔哩哔哩 可达性 +
+-- 延迟 (延迟按中间件打折显示; scApplyDisc 来自上面节点选择那段脚本, 同页面全局)。
+-- OpenClash 风格连通性自检。
+o = s:option(DummyValue, "_netcheck", "网站访问检查")
+o.cfgvalue = function(self, section)
+    local cc_url = luci.dispatcher.build_url(
+        "admin", "services", "sc-station", "conncheck")
+    return string.format([[
+<button type="button" onclick="scNetCheck()">开始检查</button>
+<span id="sc_nc_msg" style="margin-left:8px;color:#888"></span>
+<div id="sc_nc" style="margin-top:8px;font-family:monospace;font-size:13px;line-height:1.8"></div>
+<script>
+function scNetCheck() {
+    var msg = document.getElementById('sc_nc_msg');
+    var box = document.getElementById('sc_nc');
+    msg.textContent = '检查中… (约 6 秒)';
+    box.innerHTML = '';
+    fetch('%s').then(function(r){ return r.json(); }).then(function(j){
+        msg.textContent = '';
+        var order = ['google','github','baidu','bilibili'];
+        var label = {google:'Google', github:'GitHub', baidu:'百度', bilibili:'哔哩哔哩'};
+        var html = '';
+        order.forEach(function(k){
+            var v = j[k]; if (!v) return;
+            var ms = (typeof scApplyDisc === 'function') ? scApplyDisc(v.ms) : v.ms;
+            html += (v.ok ? ('✅ ' + (label[k]||k) + '  ' + ms + ' ms')
+                          : ('❌ ' + (label[k]||k) + '  连接失败')) + '<br>';
+        });
+        box.innerHTML = html || '(无结果)';
+    }).catch(function(){ msg.textContent = '检查失败 (先启动服务)'; });
+}
+</script>
+]], cc_url)
 end
 o.rawhtml = true
 
