@@ -49,50 +49,36 @@ uci_get() {
 # 装包失败。logger 既进 logread 又不污染装包对话框 / LuCI 状态。
 sc_log() { logger -t sc-station "$@"; }
 
-# === IPv6 泄漏防护 ===========================================================
-# 节点 IPv4-only → LAN 设备走 IPv6 时: ① IPv6 流量节点不支持出不去; ② IPv6 DNS
-# 查询绕过 IPv4-only 的 DNS 劫持 (iptables/nft 是 v4/v6 两套) → 拿到 GFW 污染结果
-# → 表现 "服务正常有节点但外网不通" (kmlab 客户真机实测: 手动关 LAN IPv6 立刻好)。
-# 开代理 (数据平面装好) 时禁 LAN IPv6 下发, 真停/卸载时恢复。原值存文件精确还原。
-# `uci set sc-station.config.disable_ipv6=0` 可关此行为 (将来有支持 IPv6 的节点)。
-SC_IPV6_SAVED=/etc/sc-station/ipv6_saved
+# === IPv6 温和处理 (不关 IPv6) ==============================================
+# 节点多为 IPv4-only。早期版本粗暴关掉 LAN IPv6 (RA/DHCPv6), 但会影响需要 IPv6 的
+# 客户, 已回退。改用 OpenClash 式温和做法 (参考 linux.do/t/316588 + mihomo DNS 文档):
+#   ① mihomo DNS 双栈监听 [::]:1053 + ipv6:true (见 prepare_config);
+#   ② 把 LAN 的 IPv6 DNS 查询也劫持进 mihomo (sc_dns6_setup), 于是:
+#      - 国内域名 mihomo 返真 AAAA → IPv6 直连 (客户要的 IPv6 照常能用);
+#      - 国外域名 mihomo 返 fake-ip → 设备 happy-eyeballs 回落 IPv4 → 走代理;
+#      - IPv6 DNS 不再绕过劫持拿 GFW 污染结果 (修 "有节点但外网不通")。
+# **不动** dhcp/network 的 RA/DHCPv6, 不碰客户 IPv6 配置。用 nft ip6 nat 做 IPv6 DNS
+# 重定向 (不需要 ip6tables-mod-nat kmod; fw4 机器自带)。无 nft 的老固件跳过 (降级)。
+SC_DNS6_TABLE=sc_dns6
 
-sc_ipv6_disable() {
-    [ "$(uci_get disable_ipv6)" = "0" ] && return 0      # 用户显式关掉 → 不动 IPv6
-    [ -f "$SC_IPV6_SAVED" ] && return 0                   # 已禁过 (幂等, 不重复折腾网络)
-    mkdir -p "$SC_CONFIG_DIR"
-    {
-        echo "RA='$(uci -q get dhcp.lan.ra)'"
-        echo "DHCPV6='$(uci -q get dhcp.lan.dhcpv6)'"
-        echo "NDP='$(uci -q get dhcp.lan.ndp)'"
-        echo "IP6ASSIGN='$(uci -q get network.lan.ip6assign)'"
-        echo "ULA='$(uci -q get network.globals.ula_prefix)'"
-    } > "$SC_IPV6_SAVED"
-    uci -q set dhcp.lan.ra='disabled'
-    uci -q set dhcp.lan.dhcpv6='disabled'
-    uci -q set dhcp.lan.ndp='disabled'
-    uci -q delete network.lan.ip6assign
-    uci -q delete network.globals.ula_prefix
-    uci -q commit dhcp; uci -q commit network
-    /etc/init.d/odhcpd restart 2>/dev/null
-    /etc/init.d/network reload 2>/dev/null
-    sc_log "已禁用 LAN IPv6 (节点 IPv4-only, 防 IPv6 绕过代理/DNS 泄漏; 关此行为: uci set sc-station.config.disable_ipv6=0)"
+sc_dns6_setup() {
+    command -v nft >/dev/null 2>&1 || {
+        sc_log "无 nft, 跳过 IPv6 DNS 劫持 (老 iptables-only 固件; 走 IPv6 的客户可能仍 DNS 污染)"
+        return 1
+    }
+    nft delete table ip6 "$SC_DNS6_TABLE" 2>/dev/null
+    nft add table ip6 "$SC_DNS6_TABLE" 2>/dev/null || return 1
+    nft add chain ip6 "$SC_DNS6_TABLE" pre \
+        '{ type nat hook prerouting priority dstnat; policy accept; }' 2>/dev/null
+    nft add rule ip6 "$SC_DNS6_TABLE" pre udp dport 53 redirect to :"$DNS_PORT" 2>/dev/null
+    nft add rule ip6 "$SC_DNS6_TABLE" pre tcp dport 53 redirect to :"$DNS_PORT" 2>/dev/null
+    nft list table ip6 "$SC_DNS6_TABLE" >/dev/null 2>&1 \
+        && sc_log "已劫持 LAN IPv6 DNS → mihomo (国内 IPv6 直连 / 国外回落 IPv4, 不关 IPv6)"
 }
 
-sc_ipv6_restore() {
-    [ -f "$SC_IPV6_SAVED" ] || return 0                   # 没禁过 → 不动 (幂等)
-    local RA DHCPV6 NDP IP6ASSIGN ULA
-    . "$SC_IPV6_SAVED"
-    [ -n "$RA" ] && uci -q set dhcp.lan.ra="$RA" || uci -q delete dhcp.lan.ra
-    [ -n "$DHCPV6" ] && uci -q set dhcp.lan.dhcpv6="$DHCPV6" || uci -q delete dhcp.lan.dhcpv6
-    [ -n "$NDP" ] && uci -q set dhcp.lan.ndp="$NDP" || uci -q delete dhcp.lan.ndp
-    [ -n "$IP6ASSIGN" ] && uci -q set network.lan.ip6assign="$IP6ASSIGN"
-    [ -n "$ULA" ] && uci -q set network.globals.ula_prefix="$ULA"
-    uci -q commit dhcp; uci -q commit network
-    rm -f "$SC_IPV6_SAVED"
-    /etc/init.d/odhcpd restart 2>/dev/null
-    /etc/init.d/network reload 2>/dev/null
-    sc_log "已恢复 LAN IPv6 设置"
+sc_dns6_cleanup() {
+    command -v nft >/dev/null 2>&1 && nft delete table ip6 "$SC_DNS6_TABLE" 2>/dev/null
+    return 0
 }
 
 # 内核能不能跑 nft TPROXY? `nft` 命令在 + tproxy 表达式被内核接受 → 0 (支持);
@@ -199,6 +185,9 @@ allow-lan: true
 bind-address: '*'
 mode: rule
 log-level: warning
+# IPv6 总开关 —— 必须 true, 否则 mihomo 阻断所有 IPv6 连接 + 屏蔽 AAAA, 国内 IPv6
+# 就直连不了。温和处理见 sc_dns6_setup (国内 IPv6 直连 / 国外 fake-ip 回落 IPv4)。
+ipv6: true
 $sc_tun_yaml
 # geodata 用 .ipk ship 的 geoip.dat/geosite.dat, 不下载 (国内卡 + MMDB invalid)
 geodata-mode: true
@@ -223,8 +212,8 @@ profile:
 # === DNS (fake-ip 透明代理核心, 对齐 OpenClash) ===
 dns:
   enable: true
-  listen: 0.0.0.0:$DNS_PORT
-  ipv6: false
+  listen: '[::]:$DNS_PORT'
+  ipv6: true
   enhanced-mode: fake-ip
   fake-ip-range: 198.18.0.0/16
   fake-ip-filter-mode: blacklist
@@ -291,6 +280,7 @@ cleanup_rules() {
     while ip -6 rule del pref $RT_PREF 2>/dev/null; do :; done
     ip -6 route flush table $RT_TABLE 2>/dev/null
     cleanup_dnsmasq                            # 清旧版 dnsmasq drop-in 残留 (升级兼容)
+    sc_dns6_cleanup                            # 清 IPv6 DNS 劫持表 (温和 IPv6 处理)
 }
 
 # 策略路由: 被打了 fwmark 的包查 table, 命中 local default → 投递本机 tproxy。
@@ -428,8 +418,7 @@ start_service() {
         # mihomo instance 但**不调 stop_service**, 导致 nft/ip rule 残留 → LAN
         # 流量被死规则抓去 tproxy 到已停的 mihomo → 全断网 (真机实测: 关闭后 nft/
         # iprule 还在、客户端 DNS timeout)。这里补一刀清理 (含 cleanup_dnsmasq)。
-        cleanup_rules
-        sc_ipv6_restore          # 服务被禁用 → 恢复之前为代理禁掉的 LAN IPv6
+        cleanup_rules            # (末尾 sc_dns6_cleanup 清 IPv6 DNS 劫持)
         return 0
     }
 
@@ -517,15 +506,12 @@ service_started() {
                 sc_log "警告 — /dev/net/tun 缺失, TUN 起不来 (需 kmod-tun)" ;;
     esac
     restore_selected_node                  # 切回上次选的节点 (冷启动恢复, 三模式都做)
-    sc_ipv6_disable                        # 数据平面装好 → 禁 LAN IPv6 (节点 IPv4-only 防泄漏)
+    sc_dns6_setup                          # 温和处理 IPv6: 劫持 IPv6 DNS 进 mihomo (不关 IPv6)
 }
 
 stop_service() {
-    # 清 nft + ip rule (cleanup_rules 末尾含 cleanup_dnsmasq 清旧版 drop-in 残留)。
+    # 清 nft + ip rule + IPv6 DNS 劫持 (cleanup_rules 末尾含 cleanup_dnsmasq + sc_dns6_cleanup)。
     cleanup_rules
-    # 真停 (enabled=0, 用户点停止/卸载) 才恢复 IPv6; restart/reload (enabled=1) 保持
-    # 禁用, 不每次都折腾网络 (避免改设置/重启时 IPv6 反复抖)。
-    [ "$(uci_get enabled)" = "1" ] || sc_ipv6_restore
     # procd 随后自动 kill mihomo (USE_PROCD)。
 }
 
@@ -534,7 +520,6 @@ stop_service() {
 # ip rule/dnsmasq, 避免死规则抓流量导致 LAN 断网。
 service_stopped() {
     cleanup_rules
-    [ "$(uci_get enabled)" = "1" ] || sc_ipv6_restore
 }
 
 reload_service() {

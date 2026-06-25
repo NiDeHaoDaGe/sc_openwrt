@@ -354,7 +354,16 @@ VERSION="${VERSION:-5.1.3}"
 #       → 405; 新 action 不在缓存 → 404; 没变的 status(call) 正常。这个 ucode LuCI
 #       Master mtime 失效不可靠。修: postinst rm /tmp/luci-indexcache* + luci-modulecache。
 #       临时解(已装的): ssh rm 缓存 + 强刷页面。
-RELEASE="${RELEASE:-7}"
+#   5.1.3-8 = **回退暴力关 IPv6, 改 OpenClash 式温和处理 (不关 IPv6)**: 之前 5.1.3-2
+#       为 IPv4-only 节点防泄漏直接禁 LAN IPv6 (改 dhcp/network RA/DHCPv6), 但会影响
+#       需要 IPv6 的客户, 用户要求回退。改: ① 删 sc_ipv6_disable/restore + disable_ipv6
+#       UCI + prerm enabled=0; ② mihomo DNS 双栈 listen [::]:1053 + ipv6:true; ③ 新增
+#       sc_dns6_setup —— nft ip6 nat 把 LAN 的 IPv6 :53 重定向进 mihomo (不需要
+#       ip6tables-mod-nat)。效果: 国内域名 mihomo 返真 AAAA → IPv6 直连(客户的 IPv6
+#       照常); 国外域名返 fake-ip → happy-eyeballs 回落 IPv4 走代理; IPv6 DNS 不再绕过
+#       劫持拿污染结果(仍修 "有节点但外网不通"); 完全不动客户 dhcp/network 配置。
+#       (旁路由设备在主路由那侧的 IPv6 仍需主路由处理 —— op 只能管直连它的设备。)
+RELEASE="${RELEASE:-8}"
 
 # mihomo binary 命名: GitHub MetaCubeX/mihomo release 用 arch tag.
 # build-linux.yml (sc_linux) v1.19.24 实测过, 我们用同款.
