@@ -346,7 +346,15 @@ VERSION="${VERSION:-5.1.3}"
 #       latency_floor_ms (跟桌面/手机端 display_config.dart 一致, 运营方在中间件 .env 配),
 #       按 max(round(real*discount), floor) 显示; 节点测速 + 网站检查的延迟都套用。新增
 #       sc_api_display_config + action_display/action_conncheck (call/GET) + JS scApplyDisc。
-RELEASE="${RELEASE:-6}"
+#   5.1.3-7 = **postinst 清 LuCI dispatch 缓存 (修升级后 action 405/404)**: 客户装
+#       5.1.3-6 后 停止 返 405、切换/测速 失败、网站检查 404, 但 SSH 直接 start mihomo
+#       完全正常 (sccore RUNNING + controller 200 + redirect 接管 + 外网通)。真因:
+#       5.1.3-3/-4 控制器路由 post()→call() + 5.1.3-6 加 display/conncheck, 但 LuCI 把
+#       旧路由缓存在 /tmp/luci-indexcache, 升级后 GET 改过的 action 命中缓存里还是 post
+#       → 405; 新 action 不在缓存 → 404; 没变的 status(call) 正常。这个 ucode LuCI
+#       Master mtime 失效不可靠。修: postinst rm /tmp/luci-indexcache* + luci-modulecache。
+#       临时解(已装的): ssh rm 缓存 + 强刷页面。
+RELEASE="${RELEASE:-7}"
 
 # mihomo binary 命名: GitHub MetaCubeX/mihomo release 用 arch tag.
 # build-linux.yml (sc_linux) v1.19.24 实测过, 我们用同款.

@@ -184,6 +184,12 @@ define Package/$(PKG_NAME)/postinst
 			uci -q commit sc-station
 		fi
 	fi
+	# **清 LuCI dispatch 缓存** —— 控制器路由改了 (post→call + 新增 display/conncheck),
+	# 但 /tmp/luci-indexcache 缓存旧路由 → 升级后 GET 改过的 action 返 405、新 action
+	# 404 (这个 ucode LuCI Master 按 mtime 失效不可靠; 客户实测升级后停止/切换/测速全
+	# 405、网站检查 404, 而 SSH 直接 start mihomo 正常)。清掉强制下次请求重建索引。
+	rm -f /tmp/luci-indexcache* 2>/dev/null
+	rm -rf /tmp/luci-modulecache 2>/dev/null
 	/etc/init.d/sc-station enable
 	# 不 auto-start — 用户去 LuCI 配 订阅 才启. 跟 OpenClash 一致.
 	echo "sc-station installed. Configure via LuCI → Network → SCloud VPN."
