@@ -74,6 +74,10 @@ LuCI 菜单 → 服务 → <品牌名> → 输桌面/手机端同一组账号密
 > ICMP 不走 tproxy),但浏览器 / curl 等 TCP 流量正常。测连通请用 curl / 浏览器,或
 > `ping 一个真实 IP`(如 `223.5.5.5`),**别用 `ping 域名` 判断是否断网**。
 
+**端口转发 / UPnP**:5.1.4-1 起 tproxy 规则放行 DNAT 流量(`ct status dnat`,OpenClash
+同款豁免),路由器上的手动端口转发和 miniupnpd(UPnP)映射与代理共存,无需把设备加白名单。
+5.1.3-x 及更早的 tproxy 模式会打断所有端口转发(回包被抓进 mihomo),遇到请升级。
+
 ## 路线图
 
 详见 [docs/roadmap.md](docs/roadmap.md)。

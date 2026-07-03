@@ -76,9 +76,22 @@ table inet sc_station {
         # 去路由器自身的流量 (LuCI / SSH / DNS) 不代理
         fib daddr type local accept
 
+        # 端口转发 / UPnP (DNAT) 的流量整条放行 (OpenClash 同款豁免) —— 少这条:
+        # 外网→内网设备的转发流量, 内网设备的**回包** (设备→外网 IP) 会被下面的
+        # tproxy 抓给 mihomo, 而 mihomo 没这条流的 socket → 回包死掉 → 握手永远
+        # 完不成 = 所有手动端口转发 + UPnP 映射全部失效 (客户实测)。
+        ct status dnat accept
+
         # 保留 / 私网 / 组播 bypass (注意 fake-ip 198.18/16 不在内)
         ip  daddr @reserved_ip4 accept
         ip6 daddr @reserved_ip6 accept
+
+        # fake-ip 段永远送 mihomo, 且必须在 LAN 白名单**之前** —— fake-ip 只在
+        # mihomo 里有意义: 刚加进直连白名单的设备还缓存着 fake-ip DNS 答案时,
+        # 这些流量若被白名单 accept, 会按默认路由发去 WAN 黑洞 = 设备"断网";
+        # 送回 mihomo 则优雅收尾, 新查询走真实 DNS 后自然直连。
+        ip daddr 198.18.0.0/16 meta l4proto tcp meta mark set 0x162 tproxy ip to 127.0.0.1:7893 accept
+        ip daddr 198.18.0.0/16 meta l4proto udp meta mark set 0x162 tproxy ip to 127.0.0.1:7893 accept
 
         # LAN 白名单设备 (源 IP / MAC) 直连不走代理 (NAS/IoT/电视盒子)
         ip saddr @lan_bypass4 accept
@@ -101,9 +114,13 @@ table inet sc_station {
     # 关闭服务时这条链随 nft table 一起删, 不用动 dnsmasq。
     chain dns_nat {
         type nat hook prerouting priority dstnat; policy accept;
-        # bypass 白名单设备的 DNS → 真实公共 DNS (直连设备拿真实 IP, 优先于下面)
+        # bypass 白名单设备的 DNS → 真实公共 DNS (直连设备拿真实 IP, 优先于下面)。
+        # IP 和 MAC 白名单都要豁免 —— 漏掉 MAC 的话, 按 MAC 直连的设备仍拿 fake-ip
+        # 答案, 但其流量已被白名单放行不进 mihomo → 连 198.18.x 黑洞 = 断网。
         ip saddr @lan_bypass4 udp dport 53 dnat ip to 223.5.5.5:53
         ip saddr @lan_bypass4 tcp dport 53 dnat ip to 223.5.5.5:53
+        ether saddr @lan_bypass_mac udp dport 53 dnat ip to 223.5.5.5:53
+        ether saddr @lan_bypass_mac tcp dport 53 dnat ip to 223.5.5.5:53
         # 其余 LAN 设备的 DNS → mihomo(fake-ip)。本机 output 不经此链, 走真实。
         meta l4proto udp udp dport 53 redirect to :1053
         meta l4proto tcp tcp dport 53 redirect to :1053

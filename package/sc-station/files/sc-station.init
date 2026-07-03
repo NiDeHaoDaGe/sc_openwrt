@@ -70,6 +70,13 @@ sc_dns6_setup() {
     nft add table ip6 "$SC_DNS6_TABLE" 2>/dev/null || return 1
     nft add chain ip6 "$SC_DNS6_TABLE" pre \
         '{ type nat hook prerouting priority dstnat; policy accept; }' 2>/dev/null
+    # MAC 直连白名单设备的 v6 DNS 不劫持 (拿真实 AAAA 直连; 劫持的话拿 fake-ip6
+    # 但流量又被白名单放行不进 mihomo → 黑洞)。bypass_ips 是 v4 地址, 管不到
+    # v6 包, 想让直连设备完全干净建议按 MAC 填。
+    local sc6_mac
+    for sc6_mac in $(uci -q get sc-station.config.bypass_macs 2>/dev/null); do
+        [ -n "$sc6_mac" ] && nft add rule ip6 "$SC_DNS6_TABLE" pre ether saddr "$sc6_mac" return 2>/dev/null
+    done
     nft add rule ip6 "$SC_DNS6_TABLE" pre udp dport 53 redirect to :"$DNS_PORT" 2>/dev/null
     nft add rule ip6 "$SC_DNS6_TABLE" pre tcp dport 53 redirect to :"$DNS_PORT" 2>/dev/null
     nft list table ip6 "$SC_DNS6_TABLE" >/dev/null 2>&1 \
@@ -353,6 +360,9 @@ setup_output_chain() {
     [ "$(uci_get route_self)" = "1" ] || return 0
     nft add chain inet sc_station output '{ type route hook output priority mangle; policy accept; }' 2>/dev/null
     nft add rule inet sc_station output meta mark 0x163 accept 2>/dev/null
+    # 本机发起的 DNAT 流量放行 (NAT loopback: 路由器自己访问自己的端口转发),
+    # 跟 prerouting 链的 ct status dnat 豁免对齐 (OpenClash mangle_output 同款)
+    nft add rule inet sc_station output ct status dnat accept 2>/dev/null
     nft add rule inet sc_station output fib daddr type local accept 2>/dev/null
     nft add rule inet sc_station output ip daddr @reserved_ip4 accept 2>/dev/null
     nft add rule inet sc_station output ip6 daddr @reserved_ip6 accept 2>/dev/null

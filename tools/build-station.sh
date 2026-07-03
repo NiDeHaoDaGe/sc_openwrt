@@ -58,7 +58,7 @@ PANEL_ENDPOINTS_CSV="$(jq -er '.panelEndpoints | join(",")' "$JSON" 2>/dev/null 
 ENCRYPT_REQUESTS="$(jq -er '.encryptRequests // false' "$JSON" 2>/dev/null || echo false)"
 SEC_PASSWORD="$(jq -er '.secPassword // ""' "$JSON" 2>/dev/null || echo '')"
 # phase 1 — global version. phase 3 改读 root VERSION file 或 git tag.
-VERSION="${VERSION:-5.1.3}"
+VERSION="${VERSION:-5.1.4}"
 # RELEASE 每次改完重 build 都 +1, 不然 opkg 看同版本号 (VERSION 还是 5.0.0)
 # 会拒绝覆盖 ("已是最新"), 用户得 --force-reinstall。bump 后 opkg / LuCI 软件页
 # 正常识别升级。
@@ -363,7 +363,20 @@ VERSION="${VERSION:-5.1.3}"
 #       照常); 国外域名返 fake-ip → happy-eyeballs 回落 IPv4 走代理; IPv6 DNS 不再绕过
 #       劫持拿污染结果(仍修 "有节点但外网不通"); 完全不动客户 dhcp/network 配置。
 #       (旁路由设备在主路由那侧的 IPv6 仍需主路由处理 —— op 只能管直连它的设备。)
-RELEASE="${RELEASE:-8}"
+#   ===== 5.1.4 (VERSION 5.1.3→5.1.4 对齐全家桶, RELEASE 重置 1) =====
+#   5.1.4-1 = **修 tproxy 模式打断端口转发/UPnP (客户实测: 转发失效+直连IP设备断网)**:
+#       ① prerouting 加 `ct status dnat accept` (OpenClash 同款) —— 之前外网→内网
+#       的 DNAT 转发流量, 内网设备回包 (设备→外网IP) 被 tproxy 抓给 mihomo, mihomo
+#       没这条流的 socket → 回包死 → 握手完不成 = 手动转发+UPnP 映射全灭; mihomo 层
+#       "直连"规则救不了 (中途回包根本到不了规则)。iptables redirect 模式天然没事
+#       (nat 只看首包 + DNAT 终结)。② fake-ip 198.18/16 的 tproxy 挪到 LAN 白名单
+#       **之前** —— 刚加直连白名单的设备还缓存着 fake-ip, 这些流量被白名单 accept
+#       后按默认路由发 WAN 黑洞 = "加了直连IP反而断网"; 现在送回 mihomo 优雅收尾。
+#       ③ dns_nat 的真实 DNS 豁免补上 MAC 白名单 (原来只豁免 IP 白名单, 按 MAC 直连
+#       的设备拿 fake-ip 又不进 mihomo = 黑洞)。④ sc_dns6_setup 的 v6 DNS 劫持跳过
+#       MAC 白名单设备 (同理; bypass_ips 是 v4 管不到 v6 包, 直连设备建议按 MAC 填)。
+#       ⑤ route_self 的 output 链加 ct status dnat accept (本机访问自己的端口转发)。
+RELEASE="${RELEASE:-1}"
 
 # mihomo binary 命名: GitHub MetaCubeX/mihomo release 用 arch tag.
 # build-linux.yml (sc_linux) v1.19.24 实测过, 我们用同款.
