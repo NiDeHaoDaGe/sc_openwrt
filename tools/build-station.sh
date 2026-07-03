@@ -376,7 +376,15 @@ VERSION="${VERSION:-5.1.4}"
 #       的设备拿 fake-ip 又不进 mihomo = 黑洞)。④ sc_dns6_setup 的 v6 DNS 劫持跳过
 #       MAC 白名单设备 (同理; bypass_ips 是 v4 管不到 v6 包, 直连设备建议按 MAC 填)。
 #       ⑤ route_self 的 output 链加 ct status dnat accept (本机访问自己的端口转发)。
-RELEASE="${RELEASE:-1}"
+#   5.1.4-2 = **修 mihomo 崩溃时路由器循环死机 + 全网黑洞 (客户实测: 一下午循环死机)**:
+#       procd respawn retry 原为 0 = **无限重启**。低内存路由器重度 P2P/UDP 把 mihomo
+#       OOM 打挂 → 无限重启, 每次重载 geoip/geosite.dat 内存尖峰 → 再 OOM → 死循环,
+#       整机被 OOM killer 反复捶 = 循环死机; 且每个宕机窗口 nft tproxy 规则仍在把整个
+#       LAN 黑洞掉 = 全网断。改 respawn retry=8: 连崩 8 次后 procd 放弃 → service_stopped
+#       → cleanup_rules → fail-open 直连, 路由器自愈。**注: 这是安全网, 不是根因** ——
+#       若客户路由器内存太小 (128M) 跑不动 mihomo+geodata+P2P conntrack, 治本要么换大
+#       内存设备、要么该设备只走直连。需 logread/dmesg 确认 OOM 才能定深层方案。
+RELEASE="${RELEASE:-2}"
 
 # mihomo binary 命名: GitHub MetaCubeX/mihomo release 用 arch tag.
 # build-linux.yml (sc_linux) v1.19.24 实测过, 我们用同款.
