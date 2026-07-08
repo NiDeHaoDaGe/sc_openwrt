@@ -58,7 +58,7 @@ PANEL_ENDPOINTS_CSV="$(jq -er '.panelEndpoints | join(",")' "$JSON" 2>/dev/null 
 ENCRYPT_REQUESTS="$(jq -er '.encryptRequests // false' "$JSON" 2>/dev/null || echo false)"
 SEC_PASSWORD="$(jq -er '.secPassword // ""' "$JSON" 2>/dev/null || echo '')"
 # phase 1 — global version. phase 3 改读 root VERSION file 或 git tag.
-VERSION="${VERSION:-5.1.4}"
+VERSION="${VERSION:-5.1.5}"
 # RELEASE 每次改完重 build 都 +1, 不然 opkg 看同版本号 (VERSION 还是 5.0.0)
 # 会拒绝覆盖 ("已是最新"), 用户得 --force-reinstall。bump 后 opkg / LuCI 软件页
 # 正常识别升级。
@@ -384,7 +384,10 @@ VERSION="${VERSION:-5.1.4}"
 #       → cleanup_rules → fail-open 直连, 路由器自愈。**注: 这是安全网, 不是根因** ——
 #       若客户路由器内存太小 (128M) 跑不动 mihomo+geodata+P2P conntrack, 治本要么换大
 #       内存设备、要么该设备只走直连。需 logread/dmesg 确认 OOM 才能定深层方案。
-RELEASE="${RELEASE:-2}"
+#   ===== 5.1.5 (VERSION 5.1.4→5.1.5, RELEASE 重置 1) =====
+#   5.1.5-1 = 版本号跟全家桶对齐 (桌面/移动端 5.1.5: 深色模式跟随系统)。openwrt 无
+#       UI 主题概念, 本次仅版本对齐, 无功能改动。
+RELEASE="${RELEASE:-1}"
 
 # mihomo binary 命名: GitHub MetaCubeX/mihomo release 用 arch tag.
 # build-linux.yml (sc_linux) v1.19.24 实测过, 我们用同款.
