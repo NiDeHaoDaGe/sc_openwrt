@@ -26,6 +26,11 @@ station.json` schema、同一账号体系与订阅协议。用户在路由器上
   恢复上次选的节点。
 * **分流控制** — LAN 直连白名单(IP / MAC)、「本机也走代理」开关(route_self,加
   output 链 + routing-mark 防环路)。
+* **代理模式切换(规则 / 全局)** — 概览页「代理模式」两个按钮一键切换 mihomo mode:
+  **规则模式**(国内直连、仅国外网站走代理,默认,更快更省流量)与 **全局模式**(所有
+  流量含国内都走代理)。热切换即时生效(`PATCH mihomo /configs`,不重启 mihomo,跟
+  Clash 仪表盘一样)+ 写 UCI `proxy_strategy` 持久化(冷启动 init 注入 config.yaml
+  `mode:`)。全局模式下把内置 `GLOBAL` 选择器指到主节点组,使「全局」走用户选中的节点。
 * **加密中间件支持** — 对只认加密请求的反扫描中间件(`ENCRYPTED_REQUEST_ONLY`,
   对明文请求返 404 伪装),站点 `station.json` 标 `encryptRequests:true` 即开启:
   每个请求带 `x-salt`,POST body 走 AES-128-GCM(与桌面/手机 client + middleware

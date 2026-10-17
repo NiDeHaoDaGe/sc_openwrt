@@ -120,6 +120,20 @@ sc_resolve_mode() {
     esac
 }
 
+# 代理模式 (mihomo mode, 跟数据平面 proxy_mode 正交): rule = 规则模式 (国内直连 /
+# 国外走代理, 默认) / global = 全局模式 (所有流量都走代理)。UCI proxy_strategy 读取,
+# 非法/空值回落 rule。prepare_config 据此注入 config.yaml 的 mode:, 冷启动即生效;
+# LuCI 概览页热切换则走 PATCH /configs (不重启)。(direct 也接受 —— 高级用户可 uci
+# 手设临时全直连; UI 只给 rule/global 两个按钮。)
+sc_resolve_strategy() {
+    local s
+    s=$(uci_get proxy_strategy)
+    case "$s" in
+        rule|global|direct) echo "$s" ;;
+        *) echo rule ;;
+    esac
+}
+
 # 从本地 subscribe.yaml patch 出 mihomo config.yaml (按 proxy_mode 注入端口 + tun 块)。
 prepare_config() {
     local mixed_port="$1"
@@ -146,8 +160,9 @@ prepare_config() {
 
     # 按 proxy_mode 决定监听端口 + tun 块。tproxy → tproxy-port; redirect → redir-port;
     # tun → 内置 TUN + auto-route。未选中的端口设 0 (mihomo 不监听)。
-    local sc_mode sc_tproxy_port sc_redir_port sc_tun_yaml
+    local sc_mode sc_tproxy_port sc_redir_port sc_tun_yaml sc_strategy
     sc_mode=$(sc_resolve_mode)
+    sc_strategy=$(sc_resolve_strategy)       # rule (规则) / global (全局) / direct
     sc_tproxy_port=0; sc_redir_port=0
     case "$sc_mode" in
         tproxy)
@@ -190,7 +205,9 @@ socks-port: 0
 external-controller: 127.0.0.1:$controller_port
 allow-lan: true
 bind-address: '*'
-mode: rule
+# 代理模式: rule=规则 (国内直连/国外走代理) / global=全局 (全走代理) / direct=全直连。
+# 由 UCI proxy_strategy 决定 (sc_resolve_strategy), LuCI 概览页可热切换。
+mode: $sc_strategy
 log-level: warning
 # IPv6 总开关 —— 必须 true, 否则 mihomo 阻断所有 IPv6 连接 + 屏蔽 AAAA, 国内 IPv6
 # 就直连不了。温和处理见 sc_dns6_setup (国内 IPv6 直连 / 国外 fake-ip 回落 IPv4)。
@@ -416,6 +433,16 @@ restore_selected_node() {
     curl -s -X PUT --max-time 3 \
         "http://127.0.0.1:$cport/proxies/$(printf '%s' "$group" | jq -sRr @uri)" \
         -d "{\"name\":\"$node\"}" 2>/dev/null
+    # 全局模式: 把 mihomo 内置 GLOBAL 选择器指到主节点组, 这样"全局"(所有流量走
+    # GLOBAL.now) 实际走的是该组 → 组里选中的节点。指到**组**而非具体节点, 以后用户
+    # 在组里换节点会自动跟随 (GLOBAL→组→新节点), 不用再动 GLOBAL。不指的话 GLOBAL
+    # 默认落在第一个成员 (可能 DIRECT / 别的节点) = 全局模式不按用户选择走。rule 模式
+    # GLOBAL 不参与分流, 指了也无副作用 (幂等, 冷启动每次对齐一次)。
+    if [ "$(sc_resolve_strategy)" = "global" ]; then
+        curl -s -X PUT --max-time 3 \
+            "http://127.0.0.1:$cport/proxies/GLOBAL" \
+            -d "{\"name\":\"$group\"}" 2>/dev/null
+    fi
 }
 
 start_service() {

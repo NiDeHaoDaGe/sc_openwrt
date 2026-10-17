@@ -70,6 +70,10 @@ function index()
         call("action_select_node"), nil).leaf = true
     entry({"admin", "services", "sc-station", "group_delay"},
         call("action_group_delay"), nil).leaf = true
+    -- 代理模式热切换 (规则 / 全局) → PATCH mihomo /configs {mode}。GET/call (同其他
+    -- action, 避 ucode LuCI 的 POST body 卡死; 参数走 URL query)。
+    entry({"admin", "services", "sc-station", "set_mode"},
+        call("action_set_mode"), nil).leaf = true
     -- 中间件显示配置 (延迟打折) + 网站访问检查 (经代理测几个站点可达性+延迟)。GET/call。
     entry({"admin", "services", "sc-station", "display"},
         call("action_display"), nil).leaf = true
@@ -101,25 +105,34 @@ end
 function action_status()
     local sys = require("luci.sys")
     local uci = require("luci.model.uci").cursor()
-    -- mihomo 在跑的判据: **controller 端口能连** (比 pgrep 准 —— pgrep 在
-    -- respawn 间隙偶发抓不到, 而端口被 listen 证明 mihomo 真在跑; 真机实测
-    -- pgrep 空但 9090 被占=误判)。pgrep 作兜底。
     local cport = uci:get("sc-station", "config", "controller_port") or "9090"
-    -- pgrep 用 **-f** (匹配完整命令行) 不用 -x —— busybox pgrep -x 拿
-    -- /usr/bin/sccore 全路径精确比, 匹配不上进程名 "sccore" 会误判"已停止"
-    -- (真机实测 ps 有 sccore 但 pgrep -x 空)。controller 端口连通才是主判据。
-    local running = (sys.call("curl -s -o /dev/null --max-time 1 http://127.0.0.1:" .. cport .. " 2>/dev/null") == 0) or
+    -- 一次 curl mihomo /configs 同时拿到两样: ① mihomo 在跑没 (有响应即在跑 ——
+    -- controller 端口被 listen 证明 mihomo 真在跑, 比 pgrep 准: pgrep 在 respawn
+    -- 间隙偶发抓不到); ② 当前代理模式 mode (rule/global/direct), 给概览页「代理模式」
+    -- 按钮高亮用。读的是 mihomo **实时** mode (热切换即时反映), 不是 UCI 缓存。
+    local h = io.popen("curl -s --max-time 1 http://127.0.0.1:" .. cport .. "/configs 2>/dev/null")
+    local cfg = h and h:read("*a") or ""
+    if h then h:close() end
+    local live_mode = cfg:match('"mode"%s*:%s*"(%a+)"')
+    -- pgrep 作兜底 (-f 匹配完整命令行, 不用 -x: busybox pgrep -x 拿 /usr/bin/sccore
+    -- 全路径精确比匹配不上进程名 "sccore" 会误判已停止)。
+    local running = (cfg ~= "") or
                     (sys.call("pgrep -f /usr/bin/sccore >/dev/null 2>&1") == 0)
     -- has_nodes: subscribe.yaml 拉好没 (overview 轮询它把"正在获取节点…"翻"已获取")。
     local hf = io.open("/etc/sc-station/subscribe.yaml", "r")
     local has_nodes = (hf ~= nil)
     if hf then hf:close() end
+    -- strategy: 优先 mihomo 实时 mode (小写统一), 没跑/拿不到则回落 UCI proxy_strategy
+    -- (= 下次启动会用的模式), 都没有默认 rule。
+    local strategy = (live_mode and live_mode:lower())
+        or uci:get("sc-station", "config", "proxy_strategy") or "rule"
     luci.http.prepare_content("application/json")
     luci.http.write_json({
         running = running,
         has_nodes = has_nodes,
         selected_node = uci:get("sc-station", "config", "selected_node") or "",
         mode = uci:get("sc-station", "config", "mode") or "sidecar",
+        strategy = strategy,
     })
 end
 
@@ -269,6 +282,19 @@ function action_select_node()
         -- 只在真切成功时存 selected_node, 冷启动 restore 才不会 PUT 一个切不动的节点。
         uci:set("sc-station", "config", "selected_node", node)
         uci:commit("sc-station")
+        -- 全局模式下 (proxy_strategy=global): 内置 GLOBAL 选择器也指到这个节点组, 让
+        -- 全局流量 (走 GLOBAL.now) 跟随刚切的组 → 节点。指到组而非节点, 组内再换节点
+        -- 自动跟随。rule 模式不碰 GLOBAL。group 自身是 GLOBAL 时跳过 (避免自指)。
+        if group ~= "GLOBAL"
+           and (uci:get("sc-station", "config", "proxy_strategy") or "rule") == "global" then
+            local gbodyf = "/tmp/sc_global_body.json"
+            local gf = io.open(gbodyf, "w")
+            if gf then gf:write('{"name":"' .. jesc(group) .. '"}'); gf:close() end
+            os.execute(string.format(
+                "curl -s -o /dev/null -X PUT --max-time 3 " ..
+                "'http://127.0.0.1:%s/proxies/GLOBAL' -d @%s 2>/dev/null",
+                cport, gbodyf))
+        end
     end
     luci.http.prepare_content("application/json")
     luci.http.write_json({ ok = ok, code = code })
@@ -300,6 +326,55 @@ function action_group_delay()
     handle:close()
     luci.http.prepare_content("application/json")
     luci.http.write((body ~= "" and body) or "{}")
+end
+
+-- 切换代理模式 (规则 rule / 全局 global) —— PATCH mihomo /configs {"mode":...} 热
+-- 生效 (不重启 mihomo, 跟 Clash 仪表盘切模式一样即时) + 写 UCI proxy_strategy 持久化
+-- (下次冷启动 init prepare_config 读它注入 config.yaml)。全局模式额外把内置 GLOBAL
+-- 选择器指到主节点组 (JS 传来的 group), 使"全局"(所有流量走 GLOBAL.now) 走用户选中
+-- 的组 → 节点。GET/call (同其他 action, 参数走 URL query 避 ucode LuCI POST body 卡死)。
+function action_set_mode()
+    local uci = require("luci.model.uci").cursor()
+    local cport = uci:get("sc-station", "config", "controller_port") or "9090"
+    local mode = luci.http.formvalue("mode") or ""
+    local group = luci.http.formvalue("group") or ""
+    -- 只认 rule/global (UI 两个按钮); direct 也放行 (高级用户 URL 直调临时全直连)。
+    if mode ~= "rule" and mode ~= "global" and mode ~= "direct" then
+        luci.http.status(400, "bad mode")
+        return
+    end
+    -- PATCH /configs {"mode":"<mode>"} — mihomo TunnelMode 接受 rule/global/direct
+    -- (小写)。body 走临时文件 + curl -d @file (不往 shell 拼 JSON)。拿真实 http_code
+    -- 判成败 (成功 204)。
+    local bodyf = "/tmp/sc_mode_body.json"
+    local bf = io.open(bodyf, "w")
+    if bf then bf:write('{"mode":"' .. mode .. '"}'); bf:close() end
+    local h = io.popen(string.format(
+        "curl -s -o /dev/null -w '%%{http_code}' -X PATCH --max-time 3 " ..
+        "'http://127.0.0.1:%s/configs' -d @%s 2>/dev/null", cport, bodyf))
+    local code = (h and h:read("*a") or ""):gsub("%s+$", "")
+    if h then h:close() end
+    local ok = (code == "204" or code == "200")
+    if ok then
+        -- 全局模式: GLOBAL 选择器指到主节点组 (group 由 overview JS 传来 = 当前主组名),
+        -- 使全局流量走用户选中的组 → 节点。指到组, 组内换节点自动跟随。切回 rule 不动
+        -- GLOBAL (rule 模式它不参与分流)。
+        if mode == "global" and group ~= "" and group ~= "GLOBAL" then
+            local function jesc(s) return (s:gsub("\\", "\\\\"):gsub('"', '\\"')) end
+            local gbodyf = "/tmp/sc_global_body.json"
+            local gf = io.open(gbodyf, "w")
+            if gf then gf:write('{"name":"' .. jesc(group) .. '"}'); gf:close() end
+            os.execute(string.format(
+                "curl -s -o /dev/null -X PUT --max-time 3 " ..
+                "'http://127.0.0.1:%s/proxies/GLOBAL' -d @%s 2>/dev/null",
+                cport, gbodyf))
+        end
+        -- 持久化 (冷启动 prepare_config 读它 bake 进 config.yaml mode:)。
+        uci:set("sc-station", "config", "proxy_strategy", mode)
+        uci:commit("sc-station")
+    end
+    luci.http.prepare_content("application/json")
+    luci.http.write_json({ ok = ok, code = code })
 end
 
 -- 拉中间件「显示配置」(延迟打折 latency_discount + 下限 latency_floor_ms) —— overview

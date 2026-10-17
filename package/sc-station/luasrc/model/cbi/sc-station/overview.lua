@@ -261,6 +261,58 @@ scLoadNodes(15);
 end
 o.rawhtml = true
 
+-- 代理模式 (规则 / 全局) — mihomo mode。两个按钮即时切换 (PATCH /configs 热生效,
+-- 不重启 mihomo), 当前模式按钮高亮。规则模式: 国内直连、仅国外网站走代理 (默认,
+-- 更快更省流量); 全局模式: 所有流量 (含国内) 都走代理 (配合把 GLOBAL 指到主节点组,
+-- 走用户选中的节点)。strategy 从 action_status 实时读 mihomo mode。
+o = s:option(DummyValue, "_proxy_strategy", "代理模式")
+o.cfgvalue = function(self, section)
+    local status_url = luci.dispatcher.build_url(
+        "admin", "services", "sc-station", "status")
+    local setmode_url = luci.dispatcher.build_url(
+        "admin", "services", "sc-station", "set_mode")
+    return string.format([[
+<button type="button" id="sc_mode_rule" onclick="scSetMode('rule')">规则模式</button>
+<button type="button" id="sc_mode_global" onclick="scSetMode('global')">全局模式</button>
+<span id="sc_mode_msg" style="margin-left:8px;color:#888"></span>
+<div style="margin-top:4px;color:#888;font-size:12px">
+规则模式: 国内直连、仅国外网站走代理 (默认, 更快更省). 全局模式: 所有流量 (含国内) 都走代理.
+</div>
+<script>
+var SC_SETMODE_URL = '%s';
+function scRenderMode(m) {
+    var r = document.getElementById('sc_mode_rule');
+    var g = document.getElementById('sc_mode_global');
+    if (!r || !g) return;
+    // 高亮当前模式按钮 (蓝底白字加粗), 另一个恢复常态。
+    function on(b){ b.style.background='#5bc0de'; b.style.color='#fff'; b.style.fontWeight='bold'; }
+    function off(b){ b.style.background=''; b.style.color=''; b.style.fontWeight=''; }
+    if (m === 'global') { on(g); off(r); } else { on(r); off(g); }
+}
+function scModeStatus() {
+    fetch('%s').then(r=>r.json()).then(function(j){
+        if (j && j.strategy) scRenderMode(j.strategy);
+    }).catch(function(){});
+}
+function scSetMode(m) {
+    var msg = document.getElementById('sc_mode_msg');
+    msg.textContent = (m === 'global' ? '切换到全局模式…' : '切换到规则模式…');
+    var url = SC_SETMODE_URL + '?mode=' + encodeURIComponent(m);
+    // SC_GROUP 来自上面「选择节点」脚本 (同页面全局)。全局模式把 GLOBAL 指到主节点组
+    // 让全局流量走用户选中的节点; 没加载到组名也不影响切模式 (服务端 select_node /
+    // 冷启动 restore 还会再对齐一次)。GET 走 query (避 ucode LuCI POST body 卡死)。
+    if (typeof SC_GROUP !== 'undefined' && SC_GROUP) url += '&group=' + encodeURIComponent(SC_GROUP);
+    fetch(url).then(function(r){ return r.json().catch(function(){ return {}; }); }).then(function(j){
+        if (j && j.ok) { scRenderMode(m); msg.textContent = (m === 'global' ? '✅ 已切到全局模式' : '✅ 已切到规则模式'); }
+        else { msg.textContent = '切换失败 ('+((j&&j.code)||'?')+') — 先启动服务'; }
+    }).catch(function(){ msg.textContent = '切换失败 — 先启动服务'; });
+}
+scModeStatus(); setInterval(scModeStatus, 5000);
+</script>
+]], setmode_url, status_url)
+end
+o.rawhtml = true
+
 -- 服务状态 + 操作按钮 — AJAX 拉 status.
 o = s:option(DummyValue, "_service_status", "服务状态")
 o.cfgvalue = function(self, section)

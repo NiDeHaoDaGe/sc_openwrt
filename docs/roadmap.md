@@ -107,6 +107,15 @@ LAN 设备手动设代理 = 路由 IP:7890, 浏览器能访问 google.com.
 Acceptance: LAN 内任意设备 (不设代理) 访问 google.com 都走 VPN, CN IP
 直连不绕道; LAN 白名单设备 (智能音箱 / TV) 不影响, 走 ISP 直连.
 
+**增强 (5.1.5-2) — 规则模式 / 全局模式切换**: 加 mihomo `mode` 切换。概览页
+「代理模式」两个按钮热切换 (`PATCH mihomo /configs` 即时生效, 不重启 mihomo) +
+UCI `proxy_strategy` 持久化 (冷启动 `prepare_config` 读它注入 `config.yaml`
+`mode:`, 原来硬编码 `mode: rule`)。**规则模式** = 国内直连 / 国外走代理 (默认);
+**全局模式** = 所有流量 (含国内) 都走代理, 并把内置 `GLOBAL` 选择器指到主节点组
+(`controller set_mode` / `select_node` + `init restore_selected_node` 三处对齐),
+使全局流量走用户选中的节点组。`action_status` 加 `strategy` 字段 (实时读 mihomo
+mode) 供按钮高亮。纯 UI / 配置层, 数据平面 (tproxy/redirect/tun) 不变。
+
 ## Phase 3 — 多 arch CI + Release ✓
 
 * `.github/workflows/build.yml` matrix:

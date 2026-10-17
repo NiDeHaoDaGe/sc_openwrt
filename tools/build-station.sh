@@ -387,7 +387,15 @@ VERSION="${VERSION:-5.1.5}"
 #   ===== 5.1.5 (VERSION 5.1.4→5.1.5, RELEASE 重置 1) =====
 #   5.1.5-1 = 版本号跟全家桶对齐 (桌面/移动端 5.1.5: 深色模式跟随系统)。openwrt 无
 #       UI 主题概念, 本次仅版本对齐, 无功能改动。
-RELEASE="${RELEASE:-1}"
+#   5.1.5-2 = **新增 规则模式 / 全局模式 切换** (mihomo mode)。概览页「代理模式」两个
+#       按钮即时切换 (PATCH mihomo /configs 热生效, 不重启 mihomo, 跟 Clash 仪表盘一样)
+#       + 写 UCI proxy_strategy 持久化; init prepare_config 冷启动读它注入 config.yaml
+#       的 mode: (原来硬编码 mode: rule)。规则模式 = 国内直连 / 国外走代理 (默认);
+#       全局模式 = 所有流量 (含国内) 都走代理, 并把内置 GLOBAL 选择器指到主节点组
+#       (controller set_mode/select_node + init restore_selected_node 三处对齐),
+#       使全局流量走用户选中的节点组。action_status 加 strategy 字段 (实时读 mihomo
+#       mode) 供按钮高亮。纯 UI/配置层改动, 数据平面 (tproxy/redirect/tun) 不变。
+RELEASE="${RELEASE:-2}"
 
 # mihomo binary 命名: GitHub MetaCubeX/mihomo release 用 arch tag.
 # build-linux.yml (sc_linux) v1.19.24 实测过, 我们用同款.
