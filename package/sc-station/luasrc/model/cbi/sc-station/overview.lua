@@ -40,9 +40,12 @@ o.cfgvalue = function(self, section)
 end
 o.rawhtml = true
 
--- 启用开关 — 跟 sc-station.init 联动.
+-- 启用开关 — 跟 sc-station.init 联动. **勾选即时生效**: 下面「服务状态」脚本给这个
+-- checkbox 挂了 change 事件, 勾上直接调 start action、取消调 stop action (action 自己
+-- 写 UCI enabled), 不再依赖"保存并应用"→ procd reload 触发器 (触发器只在服务向 procd
+-- 注册过才有, 新装没 start 过 / 点过停止后都没有 → 以前勾了保存也不启动, 得手点启动)。
 o = s:option(Flag, "enabled", "启用",
-    "重新启用记得点 '保存并应用'.")
+    "勾选即启动服务、取消即停止 (立即生效, 无需再点 '保存并应用').")
 o.rmempty = false
 o.default = "0"
 
@@ -328,20 +331,38 @@ o.cfgvalue = function(self, section)
     -- 也就不需要 CSRF token 了 (action 读 UCI 不读参数)。
     return string.format([[
 <span id="sc_status">加载中…</span>
-<button type="button" onclick="scAction('%s')">启动</button>
-<button type="button" onclick="scAction('%s')">停止</button>
+<button type="button" onclick="scAction(SC_START_URL)">启动</button>
+<button type="button" onclick="scAction(SC_STOP_URL)">停止</button>
 <script>
+var SC_START_URL = '%s', SC_STOP_URL = '%s';
 function scStatus() {
     fetch('%s').then(r=>r.json()).then(j=>{
         document.getElementById('sc_status').textContent =
             j.running ? '✅ 运行中' : '⏸ 已停止';
     }).catch(()=>{document.getElementById('sc_status').textContent='⚠️ 未知';});
 }
+// 上面「启用」Flag 的 checkbox (CBI id = cbid.<config>.<section>.<option>)。
+function scEnabledBox() { return document.getElementById('cbid.sc-station.config.enabled'); }
 function scAction(url) {
+    var starting = (url === SC_START_URL);
+    document.getElementById('sc_status').textContent = starting ? '⏳ 启动中…' : '⏳ 停止中…';
+    // 启动/停止按钮跟「启用」勾选保持一致 (start/stop action 已写 UCI enabled=1/0),
+    // 否则表单里勾选状态是旧的, 之后点"保存并应用"会把服务又切回去。
+    var cb = scEnabledBox(); if (cb) cb.checked = starting;
     // GET (同上, 避 ucode LuCI POST body 卡死); start/stop action 读 UCI 不读参数。
-    fetch(url)
-        .then(()=>setTimeout(scStatus, 1500));
+    fetch(url).then(function(){
+        setTimeout(scStatus, 1500);
+        if (typeof scModeStatus === 'function') setTimeout(scModeStatus, 1500);
+        // 启动后内核要几秒~十几秒才 ready: 带重试轮询节点列表 (20×2s), 起来自动显示,
+        // 不用再手动刷新页面 / 再点一次启动。scLoadNodes 来自上面「选择节点」脚本。
+        if (starting && typeof scLoadNodes === 'function') scLoadNodes(20);
+    }).catch(function(){ scStatus(); });
 }
+// 「启用」勾选即时生效: 勾上 = 启动服务, 取消 = 停止服务 (不再要求点"保存并应用")。
+(function(){
+    var cb = scEnabledBox();
+    if (cb) cb.addEventListener('change', function(){ scAction(cb.checked ? SC_START_URL : SC_STOP_URL); });
+})();
 scStatus(); setInterval(scStatus, 5000);
 </script>
 ]], start_url, stop_url, status_url)

@@ -222,11 +222,16 @@ function action_start()
 end
 
 function action_stop()
-    -- 点"停止" = enabled=0 + stop。否则下次 boot / reload 又自启。
+    -- 点"停止" = enabled=0 + restart (**不用 stop**)。enabled=0 下 restart = stop 清规则
+    -- 杀 mihomo + start (start_service 看 enabled=0 只清理就 return, 不起 mihomo)。
+    -- 为什么不直接 stop: rc.common 的 stop 会 `ubus call service delete` 把服务连同
+    -- procd reload 触发器一起从 procd 删掉 → 之后用户勾"启用"点"保存并应用", config
+    -- 变更事件没人接 → 服务不启动, 只能手点启动 (客户实测)。restart 的 start 半程会把
+    -- 服务 + 触发器重新注册回 procd (无 instance), 保存并应用照常生效。
     local uci = require("luci.model.uci").cursor()
     uci:set("sc-station", "config", "enabled", "0")
     uci:commit("sc-station")
-    os.execute("/etc/init.d/sc-station stop 2>/dev/null")
+    os.execute("/etc/init.d/sc-station restart 2>/dev/null")
     luci.http.prepare_content("application/json")
     luci.http.write_json({ ok = true })
 end

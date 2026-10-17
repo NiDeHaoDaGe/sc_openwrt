@@ -191,7 +191,13 @@ define Package/$(PKG_NAME)/postinst
 	rm -f /tmp/luci-indexcache* 2>/dev/null
 	rm -rf /tmp/luci-modulecache 2>/dev/null
 	/etc/init.d/sc-station enable
-	# 不 auto-start — 用户去 LuCI 配 订阅 才启. 跟 OpenClash 一致.
+	# **跑一次 start 把服务 + reload 触发器注册进 procd**。只 enable 不 start 的话,
+	# procd 直到下次重启才知道有这个服务 → 用户登录后勾"启用"点"保存并应用", config
+	# 变更事件没人接 → 服务不启动, 得手点启动 (客户实测)。start 不等于强行开代理:
+	# start_service 看 UCI enabled —— 新装 enabled=0 只注册不起 mihomo (仍是用户去
+	# LuCI 登录启用才真正启动, 跟 OpenClash 一致); 升级且原来就启用 (enabled=1) 则
+	# 恢复运行 (prerm 升级时停了它), 跟「启用」勾选状态一致。输出丢弃, 不进装包对话框。
+	/etc/init.d/sc-station start >/dev/null 2>&1
 	echo "sc-station installed. Configure via LuCI → Network → SCloud VPN."
 }
 exit 0

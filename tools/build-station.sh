@@ -395,7 +395,17 @@ VERSION="${VERSION:-5.1.5}"
 #       (controller set_mode/select_node + init restore_selected_node 三处对齐),
 #       使全局流量走用户选中的节点组。action_status 加 strategy 字段 (实时读 mihomo
 #       mode) 供按钮高亮。纯 UI/配置层改动, 数据平面 (tproxy/redirect/tun) 不变。
-RELEASE="${RELEASE:-2}"
+#   5.1.5-3 = **勾「启用」后服务自动启动** (客户反馈: 勾了启用+保存并应用不启动, 得手点
+#       启动才出节点)。根因: "保存并应用"靠 procd reload 触发器, 而触发器只在服务向
+#       procd 注册过才存在 —— ① 新装 postinst 只 enable 不 start, procd 直到重启都不知道
+#       这个服务; ② 点"停止"走 rc.common stop → ubus service delete, 连触发器一起删。
+#       修: a) overview「启用」checkbox 挂 change 事件, 勾上直接调 start、取消调 stop,
+#       即时生效不再依赖保存并应用; 启动后 scLoadNodes(20) 轮询, 节点自动出现; 启停
+#       按钮同步勾选状态。b) action_stop 改 enabled=0 + restart (start 半程把服务+触发器
+#       重新注册回 procd)。c) postinst enable 后 start 一次 (enabled=0 只注册不起 mihomo;
+#       升级且原本启用则恢复运行)。d) service_started 在 enabled=0 / 无节点时直接 return,
+#       不再白等 15s controller (否则停止按钮 / 装包会卡 15s + 误导日志)。
+RELEASE="${RELEASE:-3}"
 
 # mihomo binary 命名: GitHub MetaCubeX/mihomo release 用 arch tag.
 # build-linux.yml (sc_linux) v1.19.24 实测过, 我们用同款.

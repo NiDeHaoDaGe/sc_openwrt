@@ -501,6 +501,12 @@ start_service() {
 # procd 钩子: mihomo instance 起来后调用 —— 这里装 TPROXY 规则。
 service_started() {
     local controller_port i
+    # 没真起 mihomo instance 就直接 return —— start_service 在 enabled=0 / 没节点配置
+    # 时提前 return, 但 rc.common 的 start() 仍会调本钩子; 不判断的话这里白等 15s
+    # controller, 再打一条误导性的"controller 未就绪"日志。现在 LuCI 停止 (enabled=0 +
+    # restart) 和 postinst 注册服务都会走到这, 白等 15s 会让停止按钮 / 装包卡住。
+    [ "$(uci_get enabled)" = "1" ] || return 0
+    [ -s "$SC_SUBSCRIBE" ] || return 0
     controller_port=$(uci_get controller_port); [ -n "$controller_port" ] || controller_port=9090
 
     # 等 mihomo RESTful controller ready (最多 ~15s) —— ready 才证明 tproxy/dns
