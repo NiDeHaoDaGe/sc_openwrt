@@ -138,6 +138,12 @@ end
 
 function action_refresh_subscribe()
     local uci = require("luci.model.uci").cursor()
+    -- 消费"登录/升级后强制刷新"标记 (login.lua / postinst 打的) —— 开头就清, 不论成败
+    -- 只强刷一次, 避免拉取一直失败时每次进概览都停服务重拉。
+    if uci:get("sc-station", "config", "pending_refresh") then
+        uci:delete("sc-station", "config", "pending_refresh")
+        uci:commit("sc-station")
+    end
     local token = uci:get("sc-station", "config", "auth_token") or ""
     local oss_urls = uci:get("sc-station", "config", "oss_urls") or ""
     local api_endpoints = uci:get("sc-station", "config", "api_endpoints") or ""
@@ -187,18 +193,24 @@ function action_refresh_subscribe()
     local sub_token = handle:read("*a")
     handle:close()
     sub_token = (sub_token or ""):gsub("%s+$", "")
-    -- 不论拉到没拉到都重新启动回去 (别让刷新动作把服务停了)
+    -- 不论拉到没拉到都重新启动回去 (别让刷新动作把服务停了)。拉取失败时
+    -- subscribe.yaml 仍是上次保存的那份 (sc_api_fetch_yaml 先写临时文件、校验通过才
+    -- 替换), 这里 start 就是**用已保存的节点恢复运行** = 回退。
     os.execute("/etc/init.d/sc-station start 2>/dev/null &")
     -- 失败判定: 整链 { ...; } 2>&1 后, 成功只输出订阅 token; 失败输出 sc-api /
     -- sc-crypto 的错误行 (跟 login.lua 一致)。把真因 JSON 返给 UI —— 之前
     -- `2>/dev/null` 吞掉 stderr + 只回 502 空消息, 客户只看到卡"获取节点中",
     -- 根本不知道是"订阅无节点"/"拿不到 token"/"内核没带 sc-crypto"。
     if sub_token == "" or sub_token:find("sc%-api:") or sub_token:find("sc%-crypto") then
+        -- fetch_to_file 重试 6 次, 同一句错误会重复 6 遍 → 只取最后一行给 UI。
+        local err = sub_token:match("([^\n]+)$") or ""
+        if err == "" then err = "订阅拉取无输出 (空响应)" end
+        -- 已保存的节点还在 → 告诉 UI 是"回退用旧节点", 不是"没节点"。
+        local sf = io.open("/etc/sc-station/subscribe.yaml", "r")
+        local fallback = (sf ~= nil)
+        if sf then sf:close() end
         luci.http.prepare_content("application/json")
-        luci.http.write_json({
-            ok = false,
-            error = (sub_token ~= "" and sub_token or "订阅拉取无输出 (空响应)"),
-        })
+        luci.http.write_json({ ok = false, fallback = fallback, error = err })
         return
     end
     uci:set("sc-station", "config", "subscribe_token", sub_token)

@@ -184,6 +184,11 @@ define Package/$(PKG_NAME)/postinst
 			uci -q commit sc-station
 		fi
 	fi
+	# 覆盖安装后**下次进概览强制刷新一次节点** (5.1.5-4): 旧 subscribe.yaml 还在,
+	# overview 以前看到有节点就不拉 = 一直用旧节点。拉不到新的则回退用已保存的节点。
+	# (需要重新登录的情况 login.lua 也会打同一标记; 未登录时概览不显示, 标记无害。)
+	uci -q set sc-station.config.pending_refresh='1'
+	uci -q commit sc-station
 	# **清 LuCI dispatch 缓存** —— 控制器路由改了 (post→call + 新增 display/conncheck),
 	# 但 /tmp/luci-indexcache 缓存旧路由 → 升级后 GET 改过的 action 返 405、新 action
 	# 404 (这个 ucode LuCI Master 按 mtime 失效不可靠; 客户实测升级后停止/切换/测速全

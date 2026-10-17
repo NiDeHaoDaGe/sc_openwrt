@@ -318,31 +318,38 @@ sc_api_fetch_yaml() {
     [ -n "$SC_API_PANEL" ] || { echo "sc-api: panel URL not set" >&2; return 2; }
 
     mkdir -p "$(dirname "$out_file")"
-    # curl **直接写文件** (-o), 不经 shell 变量 —— 订阅 YAML 几十 KB (多节点),
-    # 塞进 busybox ash 变量再 `case` 匹配不可靠: 大 body 下 case 假阴性 = "no
-    # proxies" 误报 (真机实测手动 curl 能拿到完整 YAML, 但 fetch_yaml 的
-    # yaml=$(curl) + case 却报 no proxies)。grep 处理大文件稳。
+    # **先写临时文件, 校验通过才 mv 原子替换正式文件** (5.1.5-4)。旧版 curl -o 直接
+    # 写正式文件、失败再 rm -f 它 —— 刷新订阅一失败, 已保存的好节点就被覆盖/删掉,
+    # 服务随之起不来 ("没有节点配置")。现在失败只删临时文件, 已保存的 subscribe.yaml
+    # 原样保留, 刷新订阅据此**回退用已保存的节点**; mv 同目录原子, init 不会读到半截。
+    # curl 写文件 (-o) 不经 shell 变量 —— 订阅 YAML 几十 KB, 塞进 busybox ash 变量再
+    # `case` 匹配不可靠 (大 body 假阴性 "no proxies"), grep 处理大文件稳。
     # 加密站点: 带 x-salt (GET 无 body, 只需 header)。token/flag query 明文 ——
     # 中间件 decryptQuery 解不开就当明文容忍 (我们这条 query 故意不加密)。
+    local tmp_file="${out_file}.new"
     local ysalt=""
+    rm -f "$tmp_file"
     [ "$SC_API_ENCRYPT" = "1" ] && ysalt=$(_sc_api_salt)
-    curl -sS --max-time 40 -A "clash.meta" ${ysalt:+-H x-salt:$ysalt} -o "$out_file" \
-        "${SC_API_PANEL}/api/v1/client/subscribe?token=${sub_token}&flag=meta" 2>/dev/null
+    # umask 077: 临时文件一落盘就是 600 (含节点 IP/密码, 不让 LAN 用户 cat)
+    ( umask 077
+      curl -sS --max-time 40 -A "clash.meta" ${ysalt:+-H x-salt:$ysalt} -o "$tmp_file" \
+          "${SC_API_PANEL}/api/v1/client/subscribe?token=${sub_token}&flag=meta" 2>/dev/null )
 
     # 有效 mihomo YAML 判据: 有 proxies: (内联节点) 或 proxy-providers: (订阅
     # provider)。不看 HTTP 状态码 (Xboard 反扫描 404 也可能是成功)。
-    if grep -Eq '^(proxies|proxy-providers):' "$out_file" 2>/dev/null; then
-        chmod 600 "$out_file"  # 含节点 IP/密码, 不让 LAN 用户随便 cat
+    if grep -Eq '^(proxies|proxy-providers):' "$tmp_file" 2>/dev/null; then
+        chmod 600 "$tmp_file"
+        mv -f "$tmp_file" "$out_file"
         return 0
     fi
     # 区分原因给可操作错误 (controller 已用 {...} 2>&1 捕获, 会显示到 LuCI):
     #   空 body = 端点/DNS/token/加密问题; 有 body 没 proxies = 套餐/订阅为空。
-    if [ ! -s "$out_file" ]; then
+    if [ ! -s "$tmp_file" ]; then
         echo "sc-api: client/subscribe 返回空 (端点不可达 / DNS / token 无效, panel=$SC_API_PANEL)" >&2
     else
         echo "sc-api: 订阅无可用节点 (返回体没有 proxies —— 套餐到期/未购/账号被禁?)" >&2
     fi
-    rm -f "$out_file"  # 删掉无效内容, 不留脏文件
+    rm -f "$tmp_file"  # 只删临时文件, 已保存的正式节点文件不动 (供回退)
     return 1
 }
 

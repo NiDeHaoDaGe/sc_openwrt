@@ -91,6 +91,10 @@ o.cfgvalue = function(self, section)
     local f = io.open("/etc/sc-station/subscribe.yaml", "r")
     local has_nodes = (f ~= nil)
     if f then f:close() end
+    -- 登录 / 覆盖安装后打的强制刷新标记 (login.lua / postinst) —— 有它就算本地已有节点
+    -- 也自动拉一次最新的 (refresh action 开头清标记, 只刷一次)。
+    local force = (uci:get("sc-station", "config", "pending_refresh") == "1")
+    local auto_refresh = (not has_nodes) or force
     local refresh_url = luci.dispatcher.build_url(
         "admin", "services", "sc-station", "refresh_subscribe")
     local status_url = luci.dispatcher.build_url(
@@ -100,33 +104,48 @@ o.cfgvalue = function(self, section)
 <span id="sc_sub">%s</span>
 <button type="button" onclick="scRefreshSub()">刷新节点</button>
 <script>
-var SC_SUB_FETCHING = false;
+// SC_SUB_FETCHING: 刷新进行中; SC_SUB_STICKY: 正显示"回退用已保存节点"提示。
+// 两者期间 5s 轮询都不覆盖文字 —— 现在拉取期间旧 subscribe.yaml 一直在 (fetch 先写
+// 临时文件), has_nodes 恒 true, 不拦的话"正在获取…"/回退提示几秒就被刷成"已获取"。
+var SC_SUB_FETCHING = false, SC_SUB_STICKY = false;
+function scSubText(t) { document.getElementById('sc_sub').textContent = t; }
 function scSubStatus() {
+    if (SC_SUB_FETCHING || SC_SUB_STICKY) return;
     fetch('%s').then(r=>r.json()).then(function(j){
-        if (j.has_nodes) { document.getElementById('sc_sub').textContent = '✅ 已获取'; SC_SUB_FETCHING = false; }
-        else if (!SC_SUB_FETCHING) { document.getElementById('sc_sub').textContent = '⚠️ 未获取 (点刷新节点)'; }
+        if (SC_SUB_FETCHING || SC_SUB_STICKY) return;
+        scSubText(j.has_nodes ? '✅ 已获取' : '⚠️ 未获取 (点刷新节点)');
     }).catch(function(){});
 }
 function scRefreshSub() {
-    SC_SUB_FETCHING = true;
-    document.getElementById('sc_sub').textContent = '⏳ 正在获取节点…';
+    SC_SUB_FETCHING = true; SC_SUB_STICKY = false;
+    scSubText('⏳ 正在获取最新节点…');
     // GET 不用 POST —— 这个 ucode LuCI 下 post() 读 body (含 CSRF token 校验) 会卡死,
     // 首屏"正在获取节点…"一直转就是它; GET 无 body, action 读 UCI 不读参数。
     fetch('%s')
         .then(function(r){ return r.json().catch(function(){ return {}; }); })
         .then(function(j){
             SC_SUB_FETCHING = false;
-            if (j && j.ok) { scSubStatus(); if (typeof scLoadNodes === 'function') scLoadNodes(15); }
-            else { document.getElementById('sc_sub').textContent = '⚠️ ' + ((j && j.error) ? j.error : '获取失败 (点刷新节点重试)'); }
+            if (j && j.ok) {
+                scSubText('✅ 已获取最新节点');
+            } else if (j && j.fallback) {
+                // 拉新节点失败, 但已保存的节点还在 → 服务已用旧节点恢复, 提示保留不被轮询覆盖
+                SC_SUB_STICKY = true;
+                scSubText('⚠️ 获取最新节点失败, 已回退使用已保存的节点 (' + (j.error || '未知原因') + ')');
+            } else {
+                scSubText('⚠️ ' + ((j && j.error) ? j.error : '获取失败 (点刷新节点重试)'));
+                return;
+            }
+            // 成功 / 回退 都会重启内核 → 带重试轮询节点列表, 起来自动显示
+            if (typeof scLoadNodes === 'function') scLoadNodes(15);
         })
-        .catch(function(){ SC_SUB_FETCHING = false; document.getElementById('sc_sub').textContent = '⚠️ 获取失败 (点刷新节点重试)'; });
+        .catch(function(){ SC_SUB_FETCHING = false; scSubText('⚠️ 获取失败 (点刷新节点重试)'); });
 }
-// 登录后第一次进概览, 若后台还没节点 → 自动拉一次 (复用 resolved_panel+token)。
+// 首次进概览: 还没节点, 或刚登录 / 覆盖安装 (强制刷新标记) → 自动拉一次最新节点。
 if (%s) { scRefreshSub(); } else { scSubStatus(); }
 setInterval(scSubStatus, 5000);
 </script>
-]], has_nodes and "✅ 已获取" or "⏳ 正在获取节点…",
-   status_url, refresh_url, has_nodes and "false" or "true")
+]], auto_refresh and "⏳ 正在获取最新节点…" or "✅ 已获取",
+   status_url, refresh_url, auto_refresh and "true" or "false")
 end
 o.rawhtml = true
 

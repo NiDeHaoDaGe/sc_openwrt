@@ -17,6 +17,8 @@ station.json` schema、同一账号体系与订阅协议。用户在路由器上
 * **账号登录拉订阅** — LuCI 页面输桌面端同一组邮箱/密码,自动 OSS 端点发现 →
   resolve 明文中间件 → 登录 → 拉节点 YAML(`client/subscribe?flag=meta` + UA
   `clash.meta`)。登录秒进概览,节点在概览页后台 AJAX 拉,显示「正在获取 → 已获取」。
+  **登录 / 覆盖安装后强制刷新一次节点**;拉不到新节点则**回退使用已保存的节点**(订阅先写
+  临时文件、校验通过才替换,刷新失败不会弄丢旧节点)。
 * **透明代理** — 自建 `table inet sc_station` 的 **nft TPROXY**(tproxy-port 7893,
   fwmark/table/pref `0x162`,fake-ip `198.18.0.0/16`)+ nft DNS 劫持(只重定向 LAN
   设备的 53 → mihomo `:1053`,本机 DNS 走真实上游不被污染)。照搬 OpenClash 思路、

@@ -151,6 +151,11 @@ function m.handle(self, state, data)
     uci:set("sc-station", "config", "auth_token", token)
     uci:set("sc-station", "config", "resolved_panel", panel)
     uci:set("sc-station", "config", "user_email", em)
+    -- **登录后强制刷新节点** (5.1.5-4): 本地已有 subscribe.yaml (覆盖安装 / 重新登录
+    -- 时旧节点文件还在) 时, overview 以前看 has_nodes=true 就不拉, 一直用旧节点。打这个
+    -- 标记让 overview 进页面无条件调一次 refresh_subscribe (action 开头即清标记, 只刷
+    -- 一次); 拉不到新节点则回退用已保存的节点 (fetch 先写临时文件, 失败不碰旧文件)。
+    uci:set("sc-station", "config", "pending_refresh", "1")
     uci:commit("sc-station")
 
     -- redirect 到 overview (固定注册的子路由, auth_token 已 commit)。

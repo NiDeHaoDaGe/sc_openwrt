@@ -405,7 +405,20 @@ VERSION="${VERSION:-5.1.5}"
 #       重新注册回 procd)。c) postinst enable 后 start 一次 (enabled=0 只注册不起 mihomo;
 #       升级且原本启用则恢复运行)。d) service_started 在 enabled=0 / 无节点时直接 return,
 #       不再白等 15s controller (否则停止按钮 / 装包会卡 15s + 误导日志)。
-RELEASE="${RELEASE:-3}"
+#   5.1.5-4 = 两件:
+#       ① **登录 / 覆盖安装后强制刷新节点, 拉不到回退已保存节点**。原来本地有
+#          subscribe.yaml 就不拉 (一直旧节点); 且 sc_api_fetch_yaml curl -o 直写正式
+#          文件、失败 rm -f —— 刷新一失败已保存节点就没了, 服务起不来。改: fetch 先写
+#          <file>.new, 校验有 proxies 才 mv 原子替换, 失败只删临时文件; login.lua /
+#          postinst 打 UCI pending_refresh=1, overview 见标记无条件 refresh_subscribe
+#          (action 开头清标记, 只强刷一次); 失败且旧文件在 → 回 {fallback:true}, UI 提示
+#          "已回退使用已保存的节点"(不被 5s 轮询覆盖), 内核用旧节点重启。
+#       ② **cleanup_dnsmasq 只清本插件旧版自己写的配置**: 旧版只写过 drop-in
+#          /tmp/dnsmasq.d/sc-station.conf + cachesize=0 + rebind_protection=0, 从没写过
+#          dhcp.@dnsmasq[0].server, 但清理却删 server 且 server 有值就触发 = 每次启停把
+#          用户自配的 dnsmasq 上游清掉 + 重启 dnsmasq。改: 只在 drop-in 存在时动手; 删它;
+#          cachesize/rebind 仅当仍是 0/0 才恢复; server 永不碰。
+RELEASE="${RELEASE:-4}"
 
 # mihomo binary 命名: GitHub MetaCubeX/mihomo release 用 arch tag.
 # build-linux.yml (sc_linux) v1.19.24 实测过, 我们用同款.

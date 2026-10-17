@@ -392,13 +392,27 @@ setup_output_chain() {
 # 本机不走代理却拿 fake-ip → 本机断网 (用户实测点破)。新版改 tproxy.nft 的 dns_nat
 # 链只重定向 **LAN 设备** (prerouting) 的 53 → mihomo, 本机 DNS (output) 走 dnsmasq
 # 真实上游不受影响。这个函数只负责**清掉旧版残留** (升级兼容), 幂等。
+#
+# **只清本插件旧版自己写的那份, 别的一概不碰** (5.1.5-4)。旧版 setup_dnsmasq 只写过
+# 三样: ① drop-in $SC_DNSMASQ (no-resolv + server=127.0.0.1#1053); ② UCI
+# dhcp.@dnsmasq[0].cachesize='0'; ③ dhcp.@dnsmasq[0].rebind_protection='0'。
+# 它**从没写过 dhcp.@dnsmasq[0].server** —— 之前这里把 server 也删了、且只要 server
+# 有值就触发, 等于每次启停服务都把用户自己配的 dnsmasq 上游 DNS 清掉 + 重启 dnsmasq。
+# 现在:
+#   - 只认 drop-in 文件 (文件名我们独有) 当"旧版残留"的证据; 没有它直接 return,
+#     不动任何 UCI、不重启 dnsmasq;
+#   - 有它: 删文件; cachesize / rebind_protection 只在**恰好还是旧版写的值 (0/0)**
+#     时才恢复默认, 用户自己改过就不动; server 永远不碰。
 cleanup_dnsmasq() {
-    [ -f "$SC_DNSMASQ" ] || [ -n "$(uci -q get dhcp.@dnsmasq[0].server)" ] || return 0
+    [ -f "$SC_DNSMASQ" ] || return 0
     rm -f "$SC_DNSMASQ"
-    uci -q delete dhcp.@dnsmasq[0].cachesize
-    uci -q delete dhcp.@dnsmasq[0].server
-    uci set dhcp.@dnsmasq[0].rebind_protection='1'
-    uci commit dhcp
+    if [ "$(uci -q get dhcp.@dnsmasq[0].cachesize)" = "0" ] && \
+       [ "$(uci -q get dhcp.@dnsmasq[0].rebind_protection)" = "0" ]; then
+        uci -q delete dhcp.@dnsmasq[0].cachesize
+        uci -q set dhcp.@dnsmasq[0].rebind_protection='1'
+        uci -q commit dhcp
+    fi
+    # drop-in 删了但 dnsmasq 进程里还加载着 no-resolv + server=mihomo, 重启才生效
     /etc/init.d/dnsmasq restart 2>/dev/null
 }
 
