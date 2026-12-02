@@ -296,6 +296,7 @@ EOF
 # 幂等清理: 删 nft 表 (自建 table 一句删干净) + ip rule/route (while 循环防叠加)
 # + dnsmasq drop-in。start 前 / stop 时 / crash 重启都跑。
 cleanup_rules() {
+    rm -f /tmp/sc-station.dp
     nft delete table inet sc_station 2>/dev/null
     cleanup_redirect                           # 清 iptables REDIRECT (兼容模式) 规则 (幂等)
     ip rule del fwmark $FWMARK lookup $RT_TABLE pref $RT_PREF 2>/dev/null
@@ -625,6 +626,7 @@ service_started() {
             sc_upnp_apply "$(sc_upnp_elems)"
             setup_output_chain             # route_self 开时加本机 output 链
             setup_iproute                  # 装策略路由
+            echo tproxy > /tmp/sc-station.dp   # 概览页显示实际接管方式
             sc_log "已用 nft TPROXY 接管 LAN" ;;
         redirect)
             # data plane ②: iptables nat REDIRECT (兼容模式, 只 TCP)。不动默认路由,
@@ -634,10 +636,12 @@ service_started() {
                 cleanup_rules
                 return 0
             fi
+            echo redirect > /tmp/sc-station.dp
             sc_log "已用 iptables REDIRECT (兼容模式) 接管 LAN TCP" ;;
         tun)
             # data plane ③: mihomo 内置 TUN + auto-route (用户显式 proxy_mode=tun)。
             # mihomo 启动时已自建 utun + 装好 0.0.0.0/0 路由, 这里不装规则。
+            echo tun > /tmp/sc-station.dp
             sc_log "已用 mihomo 内置 TUN 接管 LAN (auto-route)"
             [ -c /dev/net/tun ] || \
                 sc_log "警告 — /dev/net/tun 缺失, TUN 起不来 (需 kmod-tun)" ;;

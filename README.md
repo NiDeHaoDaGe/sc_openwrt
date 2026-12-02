@@ -10,7 +10,7 @@ station.json` schema、同一账号体系与订阅协议。用户在路由器上
 
 ## Status
 
-**Phase 1–3 完成,Phase 4 实测中** (当前 `VERSION 5.1.6`, `RELEASE 1`)。
+**Phase 1–3 完成,Phase 4 实测中** (当前 `VERSION 5.1.6`, `RELEASE 2`)。
 
 已实现并在 CucuCloud VM 上跑通:
 

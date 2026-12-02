@@ -1,0 +1,319 @@
+<%#
+  概览页仪表盘 (overview.lua 的第一个 section)。版式参照 OpenClash, 跟 sc_merlin 的页面一致:
+  运行状态四格 + 代理模式 + 节点卡片 + 访问检查。设置项仍是下面的标准 CBI section。
+  接口全是 controller 里的 GET (这个 ucode LuCI 下 POST body 会卡死, 见 controller 注释)。
+  颜色用半透明 + 继承文字色, 亮色 / 暗色主题都能看。节点名一律 textContent。
+-%>
+<%
+local dsp = require("luci.dispatcher")
+local function U(a) return dsp.build_url("admin", "services", "sc-station", a) end
+-%>
+<style>
+.scd { margin: 6px 0 18px; }
+.scd-card { background: rgba(128,128,128,.07); border: 1px solid rgba(128,128,128,.22); border-radius: 8px; padding: 14px 16px; margin: 12px 0; }
+.scd-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 12px; gap: 8px; flex-wrap: wrap; }
+.scd-head .t { font-size: 15px; font-weight: bold; border-left: 3px solid #3ba4f5; padding-left: 8px; }
+.scd-head .r { display: flex; align-items: center; gap: 8px; }
+.scd-tiles { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; }
+.scd-tile { background: rgba(128,128,128,.08); border-radius: 6px; padding: 10px 12px; }
+.scd-tile .k, .scd-site .k { opacity: .7; font-size: 12px; }
+.scd-tile .v { font-size: 15px; font-weight: bold; margin-top: 6px; word-break: break-all; }
+.scd-tile .s { font-size: 12px; margin-top: 2px; opacity: .75; }
+.scd-dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 7px; background: #8a979c; vertical-align: 1px; }
+.scd-dot.ok { background: #28c76f; box-shadow: 0 0 6px #28c76f; }
+.scd-dot.warn { background: #ff9f43; }
+.scd-foot { margin-top: 12px; display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.scd-foot .acct { margin-left: auto; opacity: .8; }
+.scd-btn { background: #3ba4f5; color: #fff; border: 1px solid #3ba4f5; border-radius: 4px; padding: 5px 14px; cursor: pointer; font-size: 13px; line-height: 1.5; }
+.scd-btn:hover { background: #2b8fdd; }
+.scd-btn.ghost { background: transparent; color: inherit; border-color: rgba(128,128,128,.45); }
+.scd-btn.ghost:hover { background: rgba(128,128,128,.12); }
+.scd-btn[disabled], .scd-seg button[disabled] { opacity: .5; cursor: not-allowed; }
+.scd-seg { display: inline-flex; border: 1px solid #3ba4f5; border-radius: 18px; overflow: hidden; }
+.scd-seg button { background: transparent; color: inherit; border: 0; padding: 6px 22px; cursor: pointer; font-size: 13px; }
+.scd-seg button.on { background: #3ba4f5; color: #fff; font-weight: bold; }
+.scd-hint, .scd-msg { opacity: .7; font-size: 12px; }
+.scd-hint { margin-top: 8px; line-height: 1.6; }
+.scd-sub { margin-bottom: 10px; }
+.scd-nodes { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; max-height: 330px; overflow-y: auto; padding-right: 4px; }
+.scd-node { background: rgba(128,128,128,.08); border: 1px solid transparent; border-radius: 6px; padding: 9px 10px; cursor: pointer; display: flex; justify-content: space-between; align-items: center; gap: 6px; }
+.scd-node:hover { border-color: rgba(59,164,245,.6); }
+.scd-node.on { border-color: #3ba4f5; background: rgba(59,164,245,.18); }
+.scd-node .n { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.scd-ms { font-size: 12px; white-space: nowrap; }
+.scd-ms.fast { color: #28c76f; } .scd-ms.mid { color: #ff9f43; } .scd-ms.dead, .scd-ms.slow { color: #ea5455; } .scd-ms.na { opacity: .6; }
+.scd-empty { opacity: .7; padding: 18px 0; text-align: center; grid-column: 1 / -1; }
+.scd-sites { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; }
+.scd-site { background: rgba(128,128,128,.08); border-radius: 6px; padding: 12px; text-align: center; }
+.scd-site .scd-ms { display: block; font-size: 16px; font-weight: bold; margin-top: 6px; }
+.scd-switch { position: relative; display: inline-block; width: 40px; height: 22px; vertical-align: middle; margin: 0; }
+.scd-switch input { opacity: 0; width: 0; height: 0; }
+.scd-switch span { position: absolute; top: 0; left: 0; right: 0; bottom: 0; background: #8a979c; border-radius: 22px; cursor: pointer; transition: .2s; }
+.scd-switch span:before { content: ""; position: absolute; width: 16px; height: 16px; left: 3px; top: 3px; background: #fff; border-radius: 50%; transition: .2s; }
+.scd-switch input:checked + span { background: #28c76f; }
+.scd-switch input:checked + span:before { transform: translateX(18px); }
+@media (max-width: 760px) { .scd-tiles, .scd-sites { grid-template-columns: repeat(2, 1fr); } .scd-nodes { grid-template-columns: repeat(2, 1fr); } }
+</style>
+
+<div class="scd">
+
+<div class="scd-card">
+  <div class="scd-head">
+    <span class="t">运行状态</span>
+    <span class="r"><span class="scd-msg">启用</span><label class="scd-switch"><input type="checkbox" id="scd_enabled" class="scd-act" onchange="scdEnable(this.checked)"><span></span></label></span>
+  </div>
+  <div class="scd-tiles">
+    <div class="scd-tile"><div class="k">服务</div><div class="v"><span id="scd_dot" class="scd-dot"></span><span id="scd_status">加载中…</span></div><div class="s" id="scd_status_sub"></div></div>
+    <div class="scd-tile"><div class="k">代理模式</div><div class="v" id="scd_mode">—</div><div class="s" id="scd_mode_sub"></div></div>
+    <div class="scd-tile"><div class="k">接管方式</div><div class="v" id="scd_dp">—</div><div class="s" id="scd_dp_sub"></div></div>
+    <div class="scd-tile"><div class="k">当前节点</div><div class="v" id="scd_now">—</div><div class="s"><span id="scd_now_ms" class="scd-ms na"></span></div></div>
+  </div>
+  <div class="scd-foot">
+    <button type="button" class="scd-btn scd-act" onclick="scdAct('start')">启动 / 重启</button>
+    <button type="button" class="scd-btn ghost scd-act" onclick="scdAct('stop')">停止</button>
+    <span id="scd_act_msg" class="scd-msg"></span>
+    <span class="acct">账号 <%=pcdata(self.user_email)%> · <a href="<%=U("logout")%>">退出登录</a></span>
+  </div>
+</div>
+
+<div class="scd-card">
+  <div class="scd-head"><span class="t">代理模式</span><span id="scd_mode_msg" class="scd-msg"></span></div>
+  <div class="scd-seg">
+    <button type="button" id="scd_rule" class="scd-act" onclick="scdMode('rule')">规则模式</button>
+    <button type="button" id="scd_global" class="scd-act" onclick="scdMode('global')">全局模式</button>
+  </div>
+  <div class="scd-hint">规则模式: 国内直连、仅国外网站走代理 (默认, 更快更省)。全局模式: 所有流量 (含国内) 都走代理。</div>
+</div>
+
+<div class="scd-card">
+  <div class="scd-head">
+    <span class="t">节点 <span id="scd_group" class="scd-msg" style="font-weight:normal"></span></span>
+    <span class="r">
+      <button type="button" class="scd-btn ghost scd-act" onclick="scdDelay()">测延迟</button>
+      <button type="button" class="scd-btn ghost scd-act" onclick="scdRefresh()">刷新订阅</button>
+    </span>
+  </div>
+  <div class="scd-sub"><span id="scd_sub"></span> <span id="scd_node_msg" class="scd-msg" style="margin-left:10px"></span></div>
+  <div id="scd_nodes" class="scd-nodes"></div>
+</div>
+
+<div class="scd-card">
+  <div class="scd-head">
+    <span class="t">访问检查</span>
+    <span class="r"><span id="scd_check_msg" class="scd-msg"></span><button type="button" class="scd-btn ghost scd-act" onclick="scdCheck()">开始检查</button></span>
+  </div>
+  <div class="scd-sites">
+    <div class="scd-site"><div class="k">Google</div><span id="scd_site_google" class="scd-ms na">—</span></div>
+    <div class="scd-site"><div class="k">GitHub</div><span id="scd_site_github" class="scd-ms na">—</span></div>
+    <div class="scd-site"><div class="k">百度</div><span id="scd_site_baidu" class="scd-ms na">—</span></div>
+    <div class="scd-site"><div class="k">哔哩哔哩</div><span id="scd_site_bilibili" class="scd-ms na">—</span></div>
+  </div>
+</div>
+
+</div>
+
+<script>
+(function() {
+var URL_ = {
+    status: '<%=U("status")%>', proxies: '<%=U("proxies")%>', select: '<%=U("select_node")%>',
+    delay: '<%=U("group_delay")%>', mode: '<%=U("set_mode")%>', display: '<%=U("display")%>',
+    check: '<%=U("conncheck")%>', refresh: '<%=U("refresh_subscribe")%>',
+    start: '<%=U("start")%>', stop: '<%=U("stop")%>'
+};
+/* 登录后 / 覆盖安装后要强制拉一次节点 (overview.lua 算好传进来) */
+var AUTO_REFRESH = <%=self.auto_refresh and "true" or "false"%>;
+/* Xboard 注入的订阅信息假节点, 选了连不通 */
+var INFO_RE = /(剩余流量|套餐|到期|重置|距离下次|过期|有效期|续费|购买|官网|官方|访问网址|备用频道|发布页|频道|群组|telegram|t\.me|expire|traffic)/i;
+var DP_NAMES = { tproxy: 'TPROXY', redirect: '兼容 (REDIRECT)', tun: 'TUN' };
+var PM_NAMES = { auto: '自动', tproxy: 'TPROXY', redirect: '兼容模式', tun: 'TUN' };
+var SITES = ['google', 'github', 'baidu', 'bilibili'];
+
+var st = null, group = '', nodes = [], now = '', delay = {}, subGroups = {};
+var disc = 1.0, floor = 0, subSticky = false, fetching = false;
+
+function $(id) { return document.getElementById(id); }
+function text(id, t) { $(id).textContent = t; }
+function get(url) {
+    return fetch(url, { credentials: 'same-origin', cache: 'no-store' }).then(function(r) {
+        return r.json().catch(function() { return {}; });
+    });
+}
+function busy(on) {
+    var els = document.querySelectorAll('.scd-act');
+    for (var i = 0; i < els.length; i++) els[i].disabled = on;
+}
+/* 一个操作期间禁用按钮, 结束恢复 (失败也恢复) */
+function run(p) {
+    busy(true);
+    return p.then(function(v) { busy(false); return v; }, function(e) { busy(false); throw e; });
+}
+
+/* max(round(real*discount), floor), 跟桌面/手机端一致; 颜色档跟 OpenClash 一样 */
+function setMs(el, ms, failText) {
+    el.className = 'scd-ms';
+    if (ms === undefined || ms === null) { el.className += ' na'; el.textContent = '—'; return; }
+    if (ms <= 0) { el.className += ' dead'; el.textContent = failText || '超时'; return; }
+    var d = Math.round(ms * disc);
+    if (d < floor) d = floor;
+    el.className += d <= 300 ? ' fast' : (d <= 800 ? ' mid' : ' slow');
+    el.textContent = d + ' ms';
+}
+
+function render(s) {
+    st = s;
+    $('scd_enabled').checked = !!s.enabled;
+    var dot = $('scd_dot');
+    if (s.running) { dot.className = 'scd-dot ok'; text('scd_status', '运行中'); }
+    else { dot.className = 'scd-dot'; text('scd_status', '已停止'); }
+    text('scd_status_sub', s.enabled ? '开机自启' : '未启用');
+    var global = s.strategy === 'global';
+    text('scd_mode', global ? '全局模式' : '规则模式');
+    text('scd_mode_sub', global ? '所有流量走代理' : '国内直连, 国外走代理');
+    $('scd_rule').className = global ? 'scd-act' : 'scd-act on';
+    $('scd_global').className = global ? 'scd-act on' : 'scd-act';
+    text('scd_dp', s.dp ? (DP_NAMES[s.dp] || s.dp) : '—');
+    text('scd_dp_sub', '设置: ' + (PM_NAMES[s.proxy_mode] || s.proxy_mode || '自动'));
+    if (!fetching && !subSticky) text('scd_sub', s.has_nodes ? '✅ 订阅已获取' : '⚠️ 未获取, 点「刷新订阅」');
+}
+
+function poll() { get(URL_.status).then(render).catch(function() { text('scd_status', '未知'); }); }
+
+/* 主节点组 = 成员最多的非 GLOBAL Selector。内置 GLOBAL 按字母排在前, 取第一个会切错组。
+ * retries: 内核刚 (重) 启动时 /proxies 是空的, 带重试轮询, 起来就显示。 */
+function loadNodes(retries) {
+    get(URL_.proxies).then(function(j) {
+        var px = (j && j.proxies) || {}, g = null, gname = '', glob = null;
+        for (var k in px) {
+            var p = px[k];
+            if (!p || p.type !== 'Selector') continue;
+            if (k === 'GLOBAL') { glob = p; continue; }
+            if (!g || (p.all || []).length > (g.all || []).length) { g = p; gname = k; }
+        }
+        if (!g && glob) { g = glob; gname = 'GLOBAL'; }
+        if (!g) {
+            if (retries > 0) { setTimeout(function() { loadNodes(retries - 1); }, 2000); }
+            nodes = []; now = '';
+            renderNodes(retries > 0 ? '⏳ 正在加载节点 (等内核启动)…' : '服务启动后显示节点');
+            return;
+        }
+        group = gname;
+        try { delay = JSON.parse(localStorage.getItem('sc_delay_' + group) || '{}') || {}; } catch (e) { delay = {}; }
+        var all = g.all || [];
+        var f = all.filter(function(n) { return !INFO_RE.test(n); });
+        nodes = f.length ? f : all;
+        now = g.now || '';
+        /* 「自动选择」「故障转移」是策略组, 测速接口不返回它们, 别显示成超时 */
+        subGroups = {};
+        nodes.forEach(function(n) { if (px[n] && px[n].all) subGroups[n] = true; });
+        renderNodes();
+    }).catch(function() {
+        if (retries > 0) setTimeout(function() { loadNodes(retries - 1); }, 2000);
+    });
+}
+
+function renderNodes(emptyText) {
+    var box = $('scd_nodes');
+    box.innerHTML = '';
+    text('scd_group', group && nodes.length ? group + ' · ' + nodes.length + ' 个' : '');
+    if (!nodes.length) {
+        var e = document.createElement('div');
+        e.className = 'scd-empty';
+        e.textContent = emptyText || '没有可用节点';
+        box.appendChild(e);
+    }
+    nodes.forEach(function(n) {
+        var c = document.createElement('div');
+        c.className = 'scd-node' + (n === now ? ' on' : '');
+        c.title = n;
+        var name = document.createElement('span');
+        name.className = 'n';
+        name.textContent = n;
+        var ms = document.createElement('span');
+        if (subGroups[n]) { ms.className = 'scd-ms na'; ms.textContent = '策略组'; } else setMs(ms, delay[n]);
+        c.appendChild(name);
+        c.appendChild(ms);
+        c.onclick = function() { select(n); };
+        box.appendChild(c);
+    });
+    text('scd_now', now || '—');
+    var cur = $('scd_now_ms');
+    if (now && delay[now] !== undefined) setMs(cur, delay[now]);
+    else { cur.className = 'scd-ms na'; cur.textContent = now ? '未测速' : ''; }
+}
+
+function select(n) {
+    if (!group || !n || n === now || $('scd_nodes').dataset.busy) return;
+    $('scd_nodes').dataset.busy = '1';
+    text('scd_node_msg', '切换到 ' + n + ' …');
+    run(get(URL_.select + '?group=' + encodeURIComponent(group) + '&node=' + encodeURIComponent(n))).then(function(j) {
+        delete $('scd_nodes').dataset.busy;
+        text('scd_node_msg', j.ok ? '✅ 已切到 ' + n : '切换失败 (' + (j.code || '?') + ')');
+        loadNodes(0);
+    }, function() { delete $('scd_nodes').dataset.busy; text('scd_node_msg', '切换失败'); });
+}
+
+window.scdDelay = function() {
+    if (!group) return;
+    text('scd_node_msg', '测速中… (约 15 秒)');
+    run(get(URL_.delay + '?group=' + encodeURIComponent(group))).then(function(j) {
+        delay = j || {};
+        nodes.forEach(function(n) { if (delay[n] === undefined && !subGroups[n]) delay[n] = 0; });
+        try { localStorage.setItem('sc_delay_' + group, JSON.stringify(delay)); } catch (e) {}
+        renderNodes();
+        text('scd_node_msg', '✅ 测速完成');
+    }, function() { text('scd_node_msg', '测速失败'); });
+};
+
+/* 拉不到新节点时后台已回退用已保存的节点, 这条提示要留住, 别被轮询刷成"已获取" */
+window.scdRefresh = function() {
+    fetching = true; subSticky = false;
+    text('scd_sub', '⏳ 正在获取最新节点…');
+    run(get(URL_.refresh)).then(function(j) {
+        fetching = false;
+        if (j.ok) text('scd_sub', '✅ 已获取最新节点');
+        else if (j.fallback) { subSticky = true; text('scd_sub', '⚠️ 获取最新节点失败, 已回退使用已保存的节点 (' + (j.error || '未知原因') + ')'); }
+        else { subSticky = true; text('scd_sub', '⚠️ ' + (j.error || '获取失败, 点「刷新订阅」重试')); return; }
+        loadNodes(15);   /* 成功 / 回退都会重启内核 */
+    }, function() { fetching = false; text('scd_sub', '⚠️ 获取失败, 点「刷新订阅」重试'); });
+};
+
+window.scdAct = function(verb) {
+    var starting = verb === 'start';
+    $('scd_dot').className = 'scd-dot warn';
+    text('scd_status', starting ? '启动中…' : '停止中…');
+    $('scd_enabled').checked = starting;
+    run(get(URL_[verb])).then(function() {
+        setTimeout(poll, 1500);
+        if (starting) loadNodes(20);
+    }, function() { text('scd_act_msg', '操作失败'); poll(); });
+};
+
+window.scdEnable = function(on) { window.scdAct(on ? 'start' : 'stop'); };
+
+window.scdMode = function(m) {
+    text('scd_mode_msg', '切换中…');
+    run(get(URL_.mode + '?mode=' + m + (group ? '&group=' + encodeURIComponent(group) : ''))).then(function(j) {
+        text('scd_mode_msg', j.ok ? (m === 'global' ? '✅ 已切到全局模式' : '✅ 已切到规则模式') : '切换失败 — 先启动服务');
+        poll();
+    }, function() { text('scd_mode_msg', '切换失败 — 先启动服务'); });
+};
+
+window.scdCheck = function() {
+    text('scd_check_msg', '检查中… (约 6 秒)');
+    SITES.forEach(function(k) { var el = $('scd_site_' + k); el.className = 'scd-ms na'; el.textContent = '…'; });
+    run(get(URL_.check)).then(function(j) {
+        text('scd_check_msg', (j && Object.keys(j).length) ? '' : '服务没运行');
+        SITES.forEach(function(k) { var v = j && j[k]; setMs($('scd_site_' + k), v ? (v.ok ? v.ms : 0) : undefined, '失败'); });
+    }, function() { text('scd_check_msg', '检查失败'); });
+};
+
+get(URL_.display).then(function(d) {
+    if (d) { disc = (+d.latency_discount) || 1.0; floor = (+d.latency_floor_ms) || 0; if (nodes.length) renderNodes(); }
+}).catch(function() {});
+poll();
+loadNodes(15);
+if (AUTO_REFRESH) window.scdRefresh();
+setInterval(poll, 5000);
+setInterval(function() { loadNodes(0); }, 20000);
+})();
+</script>

@@ -126,6 +126,10 @@ function action_status()
     -- (= 下次启动会用的模式), 都没有默认 rule。
     local strategy = (live_mode and live_mode:lower())
         or uci:get("sc-station", "config", "proxy_strategy") or "rule"
+    -- 实际在用的数据平面 (proxy_mode=auto 时要看探测结果), init 装规则时写这个文件
+    local dp = ""
+    local df = io.open("/tmp/sc-station.dp", "r")
+    if df then dp = (df:read("*l") or ""); df:close() end
     luci.http.prepare_content("application/json")
     luci.http.write_json({
         running = running,
@@ -133,6 +137,10 @@ function action_status()
         selected_node = uci:get("sc-station", "config", "selected_node") or "",
         mode = uci:get("sc-station", "config", "mode") or "sidecar",
         strategy = strategy,
+        -- 概览页仪表盘用
+        enabled = (uci:get("sc-station", "config", "enabled") == "1"),
+        proxy_mode = uci:get("sc-station", "config", "proxy_mode") or "auto",
+        dp = running and dp or "",
     })
 end
 

@@ -431,7 +431,14 @@ VERSION="${VERSION:-5.1.6}"
 #   5.1.6-1 = 版本号升 5.1.6。包含 5.1.5-5 的 BT/迅雷修复 (UPnP 端口 UDP 直连 + P2P 直连开关),
 #       另: SDK 下载加镜像回退 (CI 实测 downloads.openwrt.org 连续 503, 同时刻镜像正常),
 #       依次试 官方 / archive / mirror-03 / USTC, ImmortalWRT 试 官方 / NJU。
-RELEASE="${RELEASE:-1}"
+#   5.1.6-2 = **概览页参照 OpenClash 重做** (跟 sc_merlin 一致)。上半仪表盘 (新增
+#       luasrc/view/sc-station/dashboard.htm, CBI SimpleSection 模板): 运行状态四格 (服务 /
+#       代理模式 / 接管方式 / 当前节点) + 启用开关、模式分段按钮、节点卡片网格 (延迟绿/橙/红,
+#       点卡片切换, 策略组单独标注)、访问检查四格; 全走已有的 GET 接口即时生效。下半保留标准
+#       CBI「设置」(接管模式 / 本机代理 / P2P 直连 / 直连设备)。「启用」只留仪表盘开关 (调
+#       start/stop action)。status 接口加 enabled / proxy_mode / dp (init 装规则时写
+#       /tmp/sc-station.dp, 显示 auto 实际选中的接管方式)。postinst 多清 luci-templatecache。
+RELEASE="${RELEASE:-2}"
 
 # mihomo binary 命名: GitHub MetaCubeX/mihomo release 用 arch tag.
 # build-linux.yml (sc_linux) v1.19.24 实测过, 我们用同款.

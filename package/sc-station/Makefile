@@ -138,6 +138,11 @@ define Package/$(PKG_NAME)/install
 	$(INSTALL_DATA) ./luasrc/model/cbi/sc-station/overview.lua \
 		$(1)/usr/lib/lua/luci/model/cbi/sc-station/overview.lua
 
+	# 概览页仪表盘模板 (overview.lua 的 SimpleSection 用)
+	$(INSTALL_DIR) $(1)/usr/lib/lua/luci/view/sc-station
+	$(INSTALL_DATA) ./luasrc/view/sc-station/dashboard.htm \
+		$(1)/usr/lib/lua/luci/view/sc-station/dashboard.htm
+
 	# mihomo binary — build-station.sh 已经 fetch 进 ./files/sccore,
 	# Makefile 直接 install. 路径 /usr/bin/sccore 跟 sc-station.init
 	# 的 SC_BIN 一致. phase 3 改 brand-specific 命名 (sccore /
@@ -195,6 +200,7 @@ define Package/$(PKG_NAME)/postinst
 	# 405、网站检查 404, 而 SSH 直接 start mihomo 正常)。清掉强制下次请求重建索引。
 	rm -f /tmp/luci-indexcache* 2>/dev/null
 	rm -rf /tmp/luci-modulecache 2>/dev/null
+	rm -rf /tmp/luci-templatecache 2>/dev/null
 	/etc/init.d/sc-station enable
 	# **跑一次 start 把服务 + reload 触发器注册进 procd**。只 enable 不 start 的话,
 	# procd 直到下次重启才知道有这个服务 → 用户登录后勾"启用"点"保存并应用", config
