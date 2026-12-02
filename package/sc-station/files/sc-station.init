@@ -20,6 +20,7 @@
 START=99
 STOP=01
 USE_PROCD=1
+EXTRA_COMMANDS="upnp_loop"              # procd 第二个 instance 调, 见 upnp_loop
 
 SC_BIN=/usr/bin/sccore        # phase 3 build-station.sh 改 brand-specific
 SC_CONFIG_DIR=/etc/sc-station
@@ -347,6 +348,24 @@ setup_redirect() {
     for ip in $(uci -q get sc-station.config.bypass_ips 2>/dev/null); do
         [ -n "$ip" ] && iptables -t nat -A $SC_IPT_CHAIN -s "$ip" -j RETURN 2>/dev/null
     done
+    # P2P 直连 (见 setup_p2p): 只把 fake-ip 和常用端口送进 mihomo, 其余 TCP 直连。
+    # multiport 一条最多 15 个端口, 分批; 有一条装失败就不加最后的 RETURN, 否则所有
+    # TCP 都直连 = 代理整个失效。
+    if [ "$(uci_get p2p_direct)" = "1" ]; then
+        local chunk p2p_ok=1
+        iptables -t nat -A $SC_IPT_CHAIN -d 198.18.0.0/16 -p tcp -j REDIRECT --to-ports "$REDIR_PORT" 2>/dev/null || p2p_ok=0
+        for chunk in 21,22,23,53,80,123,143,194,443,465,587,853,993,995,998 \
+                     2052,2053,2082,2083,2086,2095,2096,2197,5222,5223,5228,5229,5230,8080,8443 \
+                     8880,8888,8889; do
+            iptables -t nat -A $SC_IPT_CHAIN -p tcp -m multiport --dports "$chunk" \
+                -j REDIRECT --to-ports "$REDIR_PORT" 2>/dev/null || p2p_ok=0
+        done
+        if [ "$p2p_ok" = 1 ]; then
+            iptables -t nat -A $SC_IPT_CHAIN -p tcp -j RETURN 2>/dev/null
+        else
+            sc_log "P2P 直连规则装不上 (缺 multiport?), 兼容模式下不生效"
+        fi
+    fi
     # 其余 TCP → mihomo redir-port
     iptables -t nat -A $SC_IPT_CHAIN -p tcp -j REDIRECT --to-ports "$REDIR_PORT" 2>/dev/null
     # DNS 劫持必须在 TCP 链跳转**之前** (REDIRECT 是 nat 终结目标, :53 先被收走,
@@ -367,6 +386,50 @@ setup_bypass() {
     done
     for mac in $(uci -q get sc-station.config.bypass_macs 2>/dev/null); do
         [ -n "$mac" ] && nft add element inet sc_station lan_bypass_mac "{ $mac }" 2>/dev/null
+    done
+}
+
+# 「P2P 直连」(UCI p2p_direct=1): 去真实 IP 且目的端口不是常用端口的流量不进 mihomo。
+# BT/迅雷的 peer 都是随机端口直连 IP, 走代理会被限 BT 的节点拒; 按域名连的 (fake-ip)
+# 在前面已经送进 mihomo, 不受影响。代价: 连国外 IP 非常用端口的应用 (少数游戏 / 自定义
+# 端口 SSH) 也直连了, 所以默认关, UPnP 直连 (下面) 不够用时再开。
+setup_p2p() {
+    [ "$(uci_get p2p_direct)" = "1" ] || return 0
+    nft add rule inet sc_station p2p_direct meta l4proto '{ tcp, udp }' th dport != @common_ports accept 2>/dev/null
+}
+
+# UPnP 映射 → nft set upnp_udp。miniupnpd 租约文件每行
+# "协议:外部端口:内网IP:内网端口:...", 只取 UDP (OpenClash 同款, TCP 入站已由 ct status
+# dnat 放行)。输出 nft 元素列表 "ip . port, ..."; 没开 UPnP / 没映射时输出空。
+sc_upnp_elems() {
+    local f
+    f=$(uci -q get upnpd.config.upnp_lease_file 2>/dev/null)
+    [ -n "$f" ] && [ -f "$f" ] || return 0
+    awk -F: 'toupper($1) == "UDP" && $3 ~ /^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$/ && $4 ~ /^[0-9]+$/ && !seen[$3 ":" $4]++ {
+        printf "%s%s . %s", sep, $3, $4; sep = ", " }' "$f"
+}
+
+# flush + add 放一个 nft -f 事务里, 不出现"清空了还没加上"的窗口。set 不在 (非 tproxy
+# 模式 / 规则还没装) 返回非 0。
+sc_upnp_apply() {
+    local f=/tmp/sc-station-upnp.nft
+    nft list set inet sc_station upnp_udp >/dev/null 2>&1 || return 1
+    {
+        echo "flush set inet sc_station upnp_udp"
+        [ -n "$1" ] && echo "add element inet sc_station upnp_udp { $1 }"
+    } > "$f"
+    nft -f "$f" 2>/dev/null
+}
+
+# procd 第二个 instance 跑它: UPnP 映射随迅雷开关动态增减, 15s 同步一次, 没变化不动 nft。
+upnp_loop() {
+    local prev='' cur
+    while :; do
+        cur=$(sc_upnp_elems)
+        if [ "$cur" != "$prev" ] && sc_upnp_apply "$cur"; then
+            prev="$cur"
+        fi
+        sleep 15
     done
 }
 
@@ -510,6 +573,12 @@ start_service() {
     procd_set_param stdout 1
     procd_set_param stderr 1
     procd_close_instance
+
+    # UPnP 映射同步 (见 upnp_loop)。非 tproxy 模式时 set 不存在, 循环只空转。
+    procd_open_instance upnp
+    procd_set_param command /etc/init.d/sc-station upnp_loop
+    procd_set_param respawn
+    procd_close_instance
 }
 
 # procd 钩子: mihomo instance 起来后调用 —— 这里装 TPROXY 规则。
@@ -551,6 +620,9 @@ service_started() {
                 return 0
             fi
             setup_bypass                   # 填 LAN bypass 白名单 element
+            setup_p2p                      # p2p_direct 开时 BT 随机端口直连
+            # 表是刚重建的, 立刻同步一次 UPnP (循环那边可能在重建前就同步过, 被清了)
+            sc_upnp_apply "$(sc_upnp_elems)"
             setup_output_chain             # route_self 开时加本机 output 链
             setup_iproute                  # 装策略路由
             sc_log "已用 nft TPROXY 接管 LAN" ;;

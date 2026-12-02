@@ -26,7 +26,8 @@ station.json` schema、同一账号体系与订阅协议。用户在路由器上
 * **节点 / 服务管理** — 节点选择(排除内置 GLOBAL 组、过滤订阅信息假节点)、测延迟
   (走 mihomo `/group/<g>/delay`,结果 localStorage 持久化)、启停、刷新订阅、冷启动
   恢复上次选的节点。
-* **分流控制** — LAN 直连白名单(IP / MAC)、「本机也走代理」开关(route_self,加
+* **分流控制** — LAN 直连白名单(IP / MAC)、「P2P 直连」开关(BT/迅雷,UPnP 端口的 UDP
+  默认就直连,同 OpenClash)、「本机也走代理」开关(route_self,加
   output 链 + routing-mark 防环路)。
 * **代理模式切换(规则 / 全局)** — 概览页「代理模式」两个按钮一键切换 mihomo mode:
   **规则模式**(国内直连、仅国外网站走代理,默认,更快更省流量)与 **全局模式**(所有

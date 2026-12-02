@@ -67,6 +67,15 @@ o = s:option(Flag, "route_self", "本机也走代理",
 o.rmempty = false
 o.default = "0"
 
+-- P2P 直连 — BT / 迅雷的 peer 都是随机端口直连 IP, 走代理会被限 BT 的节点拒。UPnP 端口
+-- 的 UDP 已经自动直连 (同 OpenClash), 这个开关是更激进的兜底, 默认关。
+o = s:option(Flag, "p2p_direct", "P2P 直连 (BT / 迅雷)",
+    "开启后去真实 IP 且非常用端口 (非 80/443 等) 的流量不走代理, 迅雷 / BT 下载走直连. " ..
+    "UPnP 端口已自动直连, 迅雷没开 UPnP 或仍下不动时再开; 少数用非常用端口的国外应用也会变直连. " ..
+    "TUN 模式无效. 改完点保存并应用.")
+o.rmempty = false
+o.default = "0"
+
 -- LAN bypass 白名单 (IP / MAC) — 指定设备直连不走代理。
 o = s:option(DynamicList, "bypass_ips", "直连设备 IP",
     "填了的 LAN 设备 IP 不走代理、直连 (NAS / IoT / 电视盒子). 改完点保存并应用.")

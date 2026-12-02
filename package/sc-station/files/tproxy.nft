@@ -68,6 +68,30 @@ table inet sc_station {
         type ether_addr
     }
 
+    # UPnP 映射的 (内网 IP, 内网端口), init 每 15s 从 miniupnpd 租约文件同步。迅雷/BT
+    # 用 UPnP 打开监听端口, DHT / uTP 的 UDP 就从这个端口发出; 进了 mihomo 源端口会被
+    # 换掉 (对端回不来, P2P 打洞失败), 发到限 BT 的节点还会被直接拒 —— 磁力下载全挂
+    # (客户实测, 同节点 OpenClash 正常)。照搬 OpenClash upnp_exclude: 这些 UDP 直连。
+    set upnp_udp {
+        type ipv4_addr . inet_service
+    }
+
+    # 常用端口 (OpenClash common_ports 默认列表)。「P2P 直连」开时, 去真实 IP 且不是这些
+    # 端口的流量 (BT 的随机端口) 不进 mihomo。
+    set common_ports {
+        type inet_service
+        elements = {
+            21, 22, 23, 53, 80, 123, 143, 194, 443, 465, 587, 853, 993, 995, 998,
+            2052, 2053, 2082, 2083, 2086, 2095, 2096, 2197, 5222, 5223, 5228, 5229,
+            5230, 8080, 8443, 8880, 8888, 8889
+        }
+    }
+
+    # 「P2P 直连」开关: 默认空链, UCI p2p_direct=1 时 init (setup_p2p) 往里加规则。
+    # 链里 accept 即整个 prerouting 放行。
+    chain p2p_direct {
+    }
+
     # ===== LAN 转发流量: 打 mark + TPROXY 到 mihomo =====
     # priority mangle (-150) 早于 fw4 的 dstnat, 在 NAT 前完成投递。
     chain prerouting {
@@ -96,6 +120,11 @@ table inet sc_station {
         # LAN 白名单设备 (源 IP / MAC) 直连不走代理 (NAS/IoT/电视盒子)
         ip saddr @lan_bypass4 accept
         ether saddr @lan_bypass_mac accept
+
+        # UPnP 端口发出的 UDP 直连 (BT 的 DHT / uTP)。放在 fake-ip 之后: 按域名连的
+        # (tracker、DHT 引导节点) 仍走 mihomo。
+        ip saddr . udp sport @upnp_udp accept
+        jump p2p_direct
 
         # TCP / UDP → TPROXY 投递到 mihomo 的 tproxy-port (同时打 mark 供策略路由)
         meta l4proto tcp meta mark set 0x162 tproxy ip  to 127.0.0.1:7893 accept

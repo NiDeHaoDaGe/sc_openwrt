@@ -418,7 +418,16 @@ VERSION="${VERSION:-5.1.5}"
 #          dhcp.@dnsmasq[0].server, 但清理却删 server 且 server 有值就触发 = 每次启停把
 #          用户自配的 dnsmasq 上游清掉 + 重启 dnsmasq。改: 只在 drop-in 存在时动手; 删它;
 #          cachesize/rebind 仅当仍是 0/0 才恢复; server 永不碰。
-RELEASE="${RELEASE:-4}"
+#   5.1.5-5 = **迅雷 / BT 磁力下载在插件开启时全挂** (客户实测, 同节点 OpenClash 正常;
+#       节点限 BT)。对照 OpenClash 源码: 它的 upnp_exclude 把 UPnP 映射端口发出的 UDP
+#       直连 —— 迅雷 / BT 的 DHT、uTP 就从这个端口发, 进 mihomo 源端口会被换 (对端回不来,
+#       打洞失败), 发到限 BT 的节点还会被拒。① tproxy.nft 加 set upnp_udp (内网IP.端口),
+#       放在 fake-ip 之后 (按域名的 tracker 仍走代理); init 起第二个 procd instance
+#       upnp_loop, 每 15s 从 miniupnpd 租约 (upnpd.config.upnp_lease_file) 同步, flush+add
+#       同一个 nft 事务。② 新增「P2P 直连」开关 (UCI p2p_direct, 默认关): 去真实 IP 且非常用
+#       端口 (OpenClash common_ports 列表) 的 TCP/UDP 不进 mihomo; 兼容模式用 multiport 分批,
+#       装不全就不生效 (防止所有 TCP 变直连)。TUN 模式两者都不适用。
+RELEASE="${RELEASE:-5}"
 
 # mihomo binary 命名: GitHub MetaCubeX/mihomo release 用 arch tag.
 # build-linux.yml (sc_linux) v1.19.24 实测过, 我们用同款.
