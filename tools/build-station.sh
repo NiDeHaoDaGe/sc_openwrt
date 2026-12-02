@@ -58,7 +58,7 @@ PANEL_ENDPOINTS_CSV="$(jq -er '.panelEndpoints | join(",")' "$JSON" 2>/dev/null 
 ENCRYPT_REQUESTS="$(jq -er '.encryptRequests // false' "$JSON" 2>/dev/null || echo false)"
 SEC_PASSWORD="$(jq -er '.secPassword // ""' "$JSON" 2>/dev/null || echo '')"
 # phase 1 — global version. phase 3 改读 root VERSION file 或 git tag.
-VERSION="${VERSION:-5.1.5}"
+VERSION="${VERSION:-5.1.6}"
 # RELEASE 每次改完重 build 都 +1, 不然 opkg 看同版本号 (VERSION 还是 5.0.0)
 # 会拒绝覆盖 ("已是最新"), 用户得 --force-reinstall。bump 后 opkg / LuCI 软件页
 # 正常识别升级。
@@ -427,7 +427,11 @@ VERSION="${VERSION:-5.1.5}"
 #       同一个 nft 事务。② 新增「P2P 直连」开关 (UCI p2p_direct, 默认关): 去真实 IP 且非常用
 #       端口 (OpenClash common_ports 列表) 的 TCP/UDP 不进 mihomo; 兼容模式用 multiport 分批,
 #       装不全就不生效 (防止所有 TCP 变直连)。TUN 模式两者都不适用。
-RELEASE="${RELEASE:-5}"
+#   ===== 5.1.6 (VERSION 5.1.5→5.1.6, RELEASE 重置 1) =====
+#   5.1.6-1 = 版本号升 5.1.6。包含 5.1.5-5 的 BT/迅雷修复 (UPnP 端口 UDP 直连 + P2P 直连开关),
+#       另: SDK 下载加镜像回退 (CI 实测 downloads.openwrt.org 连续 503, 同时刻镜像正常),
+#       依次试 官方 / archive / mirror-03 / USTC, ImmortalWRT 试 官方 / NJU。
+RELEASE="${RELEASE:-1}"
 
 # mihomo binary 命名: GitHub MetaCubeX/mihomo release 用 arch tag.
 # build-linux.yml (sc_linux) v1.19.24 实测过, 我们用同款.
@@ -677,8 +681,25 @@ SDK_CACHE="$REPO_ROOT/_openwrt_sdk_cache"
 mkdir -p "$SDK_CACHE"
 
 if [ ! -f "$SDK_CACHE/$SDK_TARBALL" ]; then
-    echo "[sdk] fetching $SDK_URL"
-    curl -fL --retry 3 -o "$SDK_CACHE/$SDK_TARBALL" "$SDK_URL"
+    # 官方下载站偶发 503 (CI 实测: 23.05.5 armsr SDK 连续 4 次 503, 同一时间镜像正常),
+    # 一个站挂了整个构建就挂。按顺序换镜像, 每个站也多重试几次。
+    if [ "$IS_APK" = "1" ]; then
+        SDK_MIRRORS="$SDK_URL ${SDK_URL/downloads.immortalwrt.org/mirror.nju.edu.cn\/immortalwrt}"
+    else
+        SDK_MIRRORS="$SDK_URL ${SDK_URL/downloads.openwrt.org/archive.openwrt.org} ${SDK_URL/downloads.openwrt.org/mirror-03.infra.openwrt.org} ${SDK_URL/downloads.openwrt.org/mirrors.ustc.edu.cn\/openwrt}"
+    fi
+    SDK_OK=0
+    for url in $SDK_MIRRORS; do
+        echo "[sdk] fetching $url"
+        if curl -fL --retry 4 --retry-delay 5 -o "$SDK_CACHE/$SDK_TARBALL.part" "$url"; then
+            mv -f "$SDK_CACHE/$SDK_TARBALL.part" "$SDK_CACHE/$SDK_TARBALL"
+            SDK_OK=1
+            break
+        fi
+        echo "[sdk] $url 下载失败, 换下一个镜像"
+    done
+    rm -f "$SDK_CACHE/$SDK_TARBALL.part"
+    [ "$SDK_OK" = 1 ] || { echo "ERROR: SDK 所有镜像都下载失败" >&2; exit 1; }
 fi
 
 # 解压到 build/ 旁边. 每次 fresh extract — SDK 占 ~500MB 不复用, 避免
